@@ -15,6 +15,17 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     app_base_url: str = "http://127.0.0.1:8000"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    openai_api_key: str = Field(default="", repr=False)
+    openai_model: str = "gpt-4o-mini"
+    openai_timeout_seconds: float = Field(default=30.0, gt=0, le=180)
+    ingestion_max_file_size_mb: int = Field(default=50, ge=1, le=500)
+    ingestion_max_pdf_pages: int = Field(default=500, ge=1, le=10000)
+    ingestion_fragment_pages: int = Field(default=3, ge=1, le=20)
+    ingestion_max_concurrency: int = Field(default=3, ge=1, le=32)
+    ingestion_timeout_seconds: float = Field(default=120.0, gt=0, le=1800)
+    ingestion_max_retries: int = Field(default=3, ge=0, le=10)
+    ingestion_backoff_seconds: float = Field(default=1.0, gt=0, le=60)
+    ingestion_storage_dir: Path = PROJECT_ROOT / "data" / "ingestion"
     frontend_dir: Path = PROJECT_ROOT / "frontend"
     auth_editor_username: str = ""
     auth_editor_password_hash: str = ""

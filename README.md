@@ -84,3 +84,34 @@ La aplicación admite exactamente dos cuentas, configuradas exclusivamente en el
 La cookie JWT es HttpOnly, SameSite y tiene expiración. Todas las rutas bajo `/api/`, salvo `POST /api/auth/login`, exigen sesión. Por defecto las rutas GET permiten lector y editor; todos los métodos POST/PUT/PATCH/DELETE requieren editor y un Origin/Referer del mismo origen configurado. `/health` permanece público. Las rutas de documentación solo se habilitan en desarrollo.
 
 La limitación de intentos incluida es en memoria por proceso/IP: para despliegues con múltiples workers/instancias debe reemplazarse por un limitador compartido (por ejemplo Redis) y ubicarse detrás de un proxy confiable correctamente configurado.
+
+## Chat con OpenAI (sin RAG en esta etapa)
+
+Configurá en `.env` del backend `OPENAI_API_KEY`, `OPENAI_MODEL` (por defecto `gpt-4o-mini`) y opcionalmente `OPENAI_TIMEOUT_SECONDS` (30 segundos). La clave se lee exclusivamente desde Pydantic Settings en el servidor; nunca debe colocarse en el frontend ni versionarse.
+
+`POST /api/chat` recibe `{"question":"Tu pregunta"}` y devuelve `{"answer":"...","model":"..."}`. Está protegido por la autenticación existente. Iniciá sesión como editor y enviá el origen de la aplicación en la petición. En esta etapa no consulta Pinecone ni otra base vectorial. `OpenAIChatService.generate_answer(question, context=None)` ya admite contexto opcional para conectar RAG más adelante.
+
+Verificación: ejecutá `pytest`. Para una prueba real opcional, configurá `RUN_OPENAI_INTEGRATION=1` y `OPENAI_API_KEY` en el entorno y ejecutá `pytest tests/test_chat_openai_integration.py`. La prueba normal usa dependencias simuladas y no consume tokens.
+
+
+## Ingesta documental: contratos y orquestación
+
+El módulo independiente `app/ingestion/` incorpora recepción PDF/TXT, validación inicial, inspección real de páginas PDF con pypdf, planificación determinista de fragmentos, persistencia SQLite de documentos/fragmentos/estados/eventos/artefactos y contratos de las etapas. No implementa todavía iLovePDF, conversión multimodal, consolidación, chunking, embeddings ni indexación: sus puertos están definidos para inyectar implementaciones posteriores.
+
+Endpoints (requieren sesión autenticada y rol editor):
+- `POST /api/ingestion` — multipart `file`; registra documento y devuelve HTTP 202.
+- `GET /api/ingestion/{document_id}` — estado y fragmentos.
+- `GET /api/ingestion/{document_id}/events` — historial de eventos.
+- `POST /api/ingestion/{document_id}/retry` — reintenta únicamente etapas fallidas.
+
+Límites configurables: `INGESTION_MAX_FILE_SIZE_MB`, `INGESTION_MAX_PDF_PAGES`, `INGESTION_FRAGMENT_PAGES`, `INGESTION_MAX_CONCURRENCY`, `INGESTION_TIMEOUT_SECONDS`, `INGESTION_MAX_RETRIES`, `INGESTION_BACKOFF_SECONDS`, `INGESTION_STORAGE_DIR`. Los TXT se validan como UTF-8 y generan un fragmento lógico sin páginas originales. PDF de hasta tres páginas se representa con un único fragmento y la etapa de división queda completada sin invocar servicios externos. Los PDF mayores se planifican en rangos consecutivos de hasta tres páginas; la ejecución real de iLovePDF queda pendiente.
+
+Contrato de artefactos entre handlers: `conversions` (una entrada por fragmento, con `fragment_id`), `consolidated_markdown`, `semantic_chunks`, `content_validated` (booleano true) y `embeddings`. El orquestador bloquea las etapas posteriores cuando falta una conversión, Markdown consolidado, chunks, validación o embeddings. Las implementaciones especializadas deberán persistir sus resultados en esos contratos.
+
+## Interfaz de carga y seguimiento documental
+
+Luego de iniciar sesión, el panel **Documentos** permite a los usuarios con rol `editor` cargar uno o varios archivos PDF/TXT mediante selector o arrastrar y soltar. Los documentos cargados se muestran en un listado con tipo, tamaño, cantidad de páginas/fragmentos, fecha y estado. El listado se actualiza automáticamente cada 5 segundos.
+
+Al abrir **Ver estado** se muestran las etapas del pipeline, los fragmentos planificados y el historial de eventos. El endpoint `GET /api/ingestion` devuelve el listado persistido; `GET /api/ingestion/{document_id}` y `GET /api/ingestion/{document_id}/events` alimentan el detalle.
+
+**Alcance actual:** esta interfaz refleja fielmente los estados registrados por el módulo de ingesta. La recepción, validación y planificación quedan visibles; las etapas especializadas (iLovePDF, conversión Markdown, consolidación, chunking, embeddings e indexación) todavía no se ejecutan hasta implementar y conectar sus handlers.

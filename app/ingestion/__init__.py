@@ -1,0 +1,1 @@
+"""Independent document-ingestion module."""

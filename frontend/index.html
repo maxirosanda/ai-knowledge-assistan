@@ -24,6 +24,69 @@
         <div class="status"><span class="status-dot"></span><span id="health-status">Sesión verificada</span></div>
         <p id="role-description"></p>
         <p id="session-message" class="error" role="alert"></p>
+
+        <section id="documents-panel" class="documents-panel" aria-labelledby="documents-title" hidden>
+          <div class="documents-heading">
+            <div>
+              <span class="eyebrow">BASE DE CONOCIMIENTO</span>
+              <h2 id="documents-title">Documentos</h2>
+              <p>Subí archivos PDF o TXT y seguí el estado de su procesamiento.</p>
+            </div>
+            <div class="document-count"><strong id="documents-total">0</strong><span>documentos</span></div>
+          </div>
+          <form id="upload-form" class="upload-zone">
+            <input id="document-files" name="files" type="file" accept=".pdf,.txt,application/pdf,text/plain" multiple hidden>
+            <div class="upload-symbol" aria-hidden="true">↑</div>
+            <strong>Arrastrá tus archivos acá</strong>
+            <span>o seleccioná desde tu equipo</span>
+            <button id="choose-files" type="button" class="choose-files">Seleccionar archivos</button>
+            <small>PDF o TXT · Máximo configurado en el servidor</small>
+            <div id="selected-files" class="selected-files" aria-live="polite"></div>
+            <button id="upload-submit" type="submit" class="upload-submit" disabled>Subir documentos</button>
+            <p id="upload-feedback" class="upload-feedback" role="status"></p>
+          </form>
+          <div class="documents-toolbar">
+            <div><h3>Archivos cargados</h3><span id="last-updated">Actualización automática</span></div>
+            <button id="refresh-documents" class="refresh-button" type="button">↻ Actualizar</button>
+          </div>
+          <div id="documents-list" class="documents-list" aria-live="polite">
+            <div class="documents-empty">Todavía no cargaste documentos.</div>
+          </div>
+          <section id="document-detail" class="document-detail" hidden aria-live="polite">
+            <div class="detail-heading"><div><span class="eyebrow">DETALLE DEL PROCESAMIENTO</span><h3 id="detail-filename"></h3></div><button id="close-detail" class="icon-button" type="button" aria-label="Cerrar detalle">×</button></div>
+            <div id="detail-summary" class="detail-summary"></div>
+            <h4>Etapas del pipeline</h4>
+            <div id="detail-stages" class="stage-list"></div>
+            <h4>Fragmentos</h4>
+            <div id="detail-fragments" class="fragment-list"></div>
+            <h4>Actividad</h4>
+            <div id="detail-events" class="event-list"></div>
+          </section>
+        </section>
+
+        <section id="chat-panel" class="chat-panel" aria-labelledby="chat-title" hidden>
+          <div class="chat-heading">
+            <div>
+              <span class="eyebrow">ASISTENTE IA</span>
+              <h2 id="chat-title">Probá una conversación</h2>
+              <p>Hacé una pregunta y comprobá que el modelo responde correctamente.</p>
+            </div>
+            <span id="chat-connection" class="chat-badge"><span class="status-dot"></span> Listo para probar</span>
+          </div>
+          <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions text">
+            <div class="chat-empty" id="chat-empty">
+              <span class="chat-empty-icon">✳</span>
+              <strong>¿Qué querés preguntarle a la IA?</strong>
+              <span>Por ejemplo: “Explicame la ley de Ohm con un ejemplo”.</span>
+            </div>
+          </div>
+          <form id="chat-form" class="chat-composer">
+            <label class="visually-hidden" for="chat-question">Tu pregunta</label>
+            <textarea id="chat-question" name="question" rows="2" maxlength="12000" placeholder="Escribí tu pregunta…" required></textarea>
+            <button id="chat-send" type="submit"><span>Enviar</span><span aria-hidden="true">↑</span></button>
+          </form>
+          <div class="chat-footnote"><span>Enter para enviar · Shift + Enter para salto de línea</span><button id="chat-clear" class="text-button" type="button">Limpiar conversación</button></div>
+        </section>
       </section>
       <p id="loading-status" class="status">Verificando sesión…</p>
     </section>

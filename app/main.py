@@ -8,6 +8,8 @@ from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.api.routes import router as api_router
 from app.api.auth import router as auth_router
+from app.api.chat import router as chat_router
+from app.ingestion.api import router as ingestion_router
 
 PUBLIC_API_PATHS = {"/api/auth/login"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -19,6 +21,8 @@ def create_app() -> FastAPI:
     application = FastAPI(title=settings.app_name, version=settings.app_version, docs_url="/docs" if settings.is_development else None, redoc_url=None, openapi_url="/openapi.json" if settings.is_development else None)
     application.include_router(api_router)
     application.include_router(auth_router)
+    application.include_router(chat_router)
+    application.include_router(ingestion_router)
 
     @application.middleware("http")
     async def authenticate_api(request: Request, call_next):
@@ -42,7 +46,7 @@ def create_app() -> FastAPI:
             if request.method in UNSAFE_METHODS:
                 # Logout is a session operation, not a document mutation:
                 # both configured roles may end their own session.
-                if path != "/api/auth/logout" and expected_role != "editor":
+                if path not in {"/api/auth/logout", "/api/chat"} and expected_role != "editor":
                     return JSONResponse({"detail": "Permisos insuficientes"}, status_code=403)
                 origin = request.headers.get("origin")
                 referer = request.headers.get("referer")
