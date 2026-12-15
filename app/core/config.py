@@ -1,38 +1,64 @@
-"""Centralized settings loaded from environment variables and .env."""
-
+"""Centralized application settings loaded from environment and .env."""
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-
 class Settings(BaseSettings):
-    """Application settings. Environment variables override values in .env."""
-
-    model_config = SettingsConfigDict(
-        env_file=PROJECT_ROOT / ".env",
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore",
-    )
-
+    model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore")
     app_name: str = "AI Knowledge Assistant"
     app_version: str = "0.1.0"
     app_env: Literal["development", "test", "production"] = "development"
     app_base_url: str = "http://127.0.0.1:8000"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     frontend_dir: Path = PROJECT_ROOT / "frontend"
+    auth_editor_username: str = ""
+    auth_editor_password_hash: str = ""
+    auth_lector_username: str = ""
+    auth_lector_password_hash: str = ""
+    jwt_secret_key: str = ""
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
+    auth_cookie_secure: bool = False
+    auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    auth_cookie_name: str = "aka_session"
+    auth_login_max_attempts: int = Field(default=5, ge=3, le=20)
+    auth_login_window_seconds: int = Field(default=300, ge=60, le=3600)
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def validate_secret(cls, value: str) -> str:
+        if value and len(value.encode("utf-8")) < 32:
+            raise ValueError("JWT_SECRET_KEY debe tener al menos 32 bytes")
+        return value
+
+    @model_validator(mode="after")
+    def validate_auth_configuration(self):
+        values = [self.auth_editor_username, self.auth_editor_password_hash, self.auth_lector_username, self.auth_lector_password_hash, self.jwt_secret_key]
+        if not all(values):
+            raise ValueError("Configuración incompleta: definí las dos cuentas locales, sus hashes y JWT_SECRET_KEY")
+        if not self.auth_editor_password_hash.startswith("$argon2id$") or not self.auth_lector_password_hash.startswith("$argon2id$"):
+            raise ValueError("Las contraseñas deben estar almacenadas como hashes Argon2id")
+        if self.app_env == "production" and (not self.auth_cookie_secure or not self.app_base_url.startswith("https://")):
+            raise ValueError("Producción requiere APP_BASE_URL HTTPS y AUTH_COOKIE_SECURE=true")
+        if self.auth_editor_username and self.auth_editor_username == self.auth_lector_username:
+            raise ValueError("Los nombres de usuario deben ser distintos")
+        if self.auth_cookie_samesite == "none" and not self.auth_cookie_secure:
+            raise ValueError("SameSite=None requiere AUTH_COOKIE_SECURE=true")
+        return self
 
     @property
     def is_development(self) -> bool:
-        return self.app_env == "development"
+        return self.app_env in ("development", "test")
 
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.auth_editor_username and self.auth_editor_password_hash and self.auth_lector_username and self.auth_lector_password_hash and self.jwt_secret_key)
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return cached settings for the current process."""
     return Settings()

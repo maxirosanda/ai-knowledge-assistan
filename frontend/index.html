@@ -1,10 +1,8 @@
 <!doctype html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f1e9">
-  <title>AI Knowledge Assistant</title>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f1e9"><title>AI Knowledge Assistant</title>
   <link rel="stylesheet" href="/static/css/styles.css">
 </head>
 <body>
@@ -12,11 +10,24 @@
     <section class="welcome" aria-labelledby="page-title">
       <span class="eyebrow">AI KNOWLEDGE ASSISTANT</span>
       <h1 id="page-title">Tu conocimiento,<br><em>conectado.</em></h1>
-      <p>La base de la aplicación está funcionando. En las próximas etapas se incorporarán autenticación, documentos y consultas RAG.</p>
-      <div class="status"><span class="status-dot" aria-hidden="true"></span><span id="health-status">Comprobando estado del servidor…</span></div>
+      <p>Un espacio privado para consultar tu conocimiento documental.</p>
+      <section id="login-panel" class="auth-panel" hidden>
+        <h2>Iniciar sesión</h2>
+        <form id="login-form">
+          <label for="username">Usuario</label><input id="username" name="username" autocomplete="username" required maxlength="128">
+          <label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+          <button type="submit">Ingresar</button><p id="login-error" class="error" role="alert"></p>
+        </form>
+      </section>
+      <section id="app-panel" hidden>
+        <div class="session-row"><span id="session-user"></span><button id="logout-button" class="secondary" type="button">Cerrar sesión</button></div>
+        <div class="status"><span class="status-dot"></span><span id="health-status">Sesión verificada</span></div>
+        <p id="role-description"></p>
+        <p id="session-message" class="error" role="alert"></p>
+      </section>
+      <p id="loading-status" class="status">Verificando sesión…</p>
     </section>
-    <footer>FastAPI · Python 3.12 · Frontend estático</footer>
+    <footer>FastAPI · Python 3.12 · Acceso local controlado</footer>
   </main>
   <script src="/static/js/app.js" defer></script>
-</body>
-</html>
+</body></html>

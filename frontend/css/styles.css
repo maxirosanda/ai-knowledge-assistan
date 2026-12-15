@@ -17,3 +17,15 @@ p { max-width: 590px; color: #6c695f; font-size: clamp(1rem, 2vw, 1.2rem); line-
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #27956a; box-shadow: 0 0 0 4px #27956a1c; }
 footer { margin-top: auto; padding-top: 80px; color: #898579; font-size: .8rem; }
 @media (max-width: 520px) { .shell { width: calc(100% - 36px); } }
+[hidden] { display: none !important; }
+.auth-panel { width: min(440px, 100%); margin-top: 28px; padding: 28px; border: 1px solid #dfd8ca; border-radius: 18px; background: #faf8f3; }
+.auth-panel h2 { margin: 0 0 22px; font-size: 1.35rem; }
+.auth-panel form { display: grid; gap: 10px; }
+.auth-panel label { margin-top: 8px; color: #555248; font-size: .9rem; font-weight: 650; }
+.auth-panel input { width: 100%; padding: 13px 14px; border: 1px solid #d8d0c1; border-radius: 9px; background: white; color: #292821; font: inherit; }
+.auth-panel button, .session-row button { border: 0; border-radius: 9px; padding: 13px 18px; background: #a45e35; color: white; font: inherit; font-weight: 650; cursor: pointer; }
+.auth-panel button { margin-top: 12px; }
+button:disabled { opacity: .6; cursor: wait; }
+.session-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 24px; }
+.session-row button.secondary { padding: 10px 14px; background: #e8e1d5; color: #39362e; }
+.error { color: #a33e32; font-size: .9rem; }
