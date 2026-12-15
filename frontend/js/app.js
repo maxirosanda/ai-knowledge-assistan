@@ -27,6 +27,7 @@ function showApp(user) {
   document.getElementById('chat-panel').hidden = false;
   document.getElementById('documents-panel').hidden = false;
   document.getElementById('upload-form').hidden = user.role !== 'editor';
+  loadIngestionCapabilities();
   loadDocuments();
 }
 async function request(url, options = {}) {
@@ -194,6 +195,23 @@ const stageLabels = {
 };
 const statusLabels = { pendiente: 'Pendiente', procesando: 'Procesando', completado: 'Completado', fallido: 'Fallido' };
 
+async function loadIngestionCapabilities() {
+  const warning = document.getElementById('ilovepdf-warning');
+  const message = document.getElementById('ilovepdf-warning-message');
+  try {
+    const response = await request('/api/ingestion/capabilities');
+    if (!response.ok) throw new Error('No se pudo verificar la configuración de ingesta.');
+    const data = await response.json();
+    warning.hidden = Boolean(data.ilovepdf_configured);
+    if (!data.ilovepdf_configured) {
+      message.textContent = data.message || 'Falta configurar ILOVEPDF_SECRET_KEY en el archivo .env. Los PDF extensos no podrán dividirse. Los PDF de hasta 3 páginas y los TXT siguen disponibles.';
+    }
+  } catch (error) {
+    warning.hidden = false;
+    message.textContent = error.message || 'No se pudo verificar si iLovePDF está configurado.';
+  }
+}
+
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -264,16 +282,25 @@ uploadForm.addEventListener('submit', async event => {
         const detail = data.detail;
         throw new Error(typeof detail === 'string' ? detail : detail?.message || `Error HTTP ${response.status}`);
       }
-      uploaded++;
+      if (data.state?.status === 'fallido') {
+        const splitting = (data.state.stages || []).find(stage => stage.stage === 'division');
+        const stageError = splitting?.error;
+        const message = stageError?.message || data.message || 'El documento se recibió, pero falló su procesamiento.';
+        errors.push(`${file.name}: ${message}`);
+        if (data.document?.document_id) selectedDocumentId = data.document.document_id;
+      } else {
+        uploaded++;
+      }
     } catch (error) { errors.push(`${file.name}: ${error.message}`); }
   }
   selectedDocumentFiles = [];
   renderSelectedFiles();
   uploadSubmit.textContent = 'Subir documentos';
   document.getElementById('choose-files').disabled = false;
-  uploadFeedback.textContent = `${uploaded} de ${queue.length} archivo(s) cargado(s).${errors.length ? ' Errores: ' + errors.join(' · ') : ''}`;
+  uploadFeedback.textContent = `${uploaded} de ${queue.length} archivo(s) procesado(s).${errors.length ? ' Atención: ' + errors.join(' · ') : ''}`;
   uploadFeedback.classList.toggle('has-error', errors.length > 0);
   await loadDocuments();
+  if (selectedDocumentId && errors.length) await loadDocumentDetail(selectedDocumentId);
 });
 
 function renderDocumentCard(item) {

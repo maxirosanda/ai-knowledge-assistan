@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     ingestion_max_retries: int = Field(default=3, ge=0, le=10)
     ingestion_backoff_seconds: float = Field(default=1.0, gt=0, le=60)
     ingestion_storage_dir: Path = PROJECT_ROOT / "data" / "ingestion"
+    ilovepdf_secret_key: str = Field(default="", repr=False)
+    ilovepdf_region: Literal["", "eu", "us", "ca", "fr", "de", "pl", "in", "sg"] = "us"
+    ilovepdf_timeout_seconds: float = Field(default=120.0, gt=0, le=1800)
+    ilovepdf_max_retries: int = Field(default=2, ge=0, le=8)
+    ilovepdf_backoff_seconds: float = Field(default=1.0, gt=0, le=60)
     frontend_dir: Path = PROJECT_ROOT / "frontend"
     auth_editor_username: str = ""
     auth_editor_password_hash: str = ""

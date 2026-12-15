@@ -34,6 +34,10 @@
             </div>
             <div class="document-count"><strong id="documents-total">0</strong><span>documentos</span></div>
           </div>
+          <div id="ilovepdf-warning" class="integration-warning" role="alert" hidden>
+            <strong>iLovePDF no está configurado</strong>
+            <span id="ilovepdf-warning-message">Falta configurar ILOVEPDF_SECRET_KEY en el archivo .env.</span>
+          </div>
           <form id="upload-form" class="upload-zone">
             <input id="document-files" name="files" type="file" accept=".pdf,.txt,application/pdf,text/plain" multiple hidden>
             <div class="upload-symbol" aria-hidden="true">↑</div>

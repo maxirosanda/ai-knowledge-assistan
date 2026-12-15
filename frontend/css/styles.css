@@ -83,6 +83,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .documents-heading p { margin: 0; font-size: .94rem; }
 .document-count { display: flex; flex-direction: column; align-items: flex-end; color: #777164; font-size: .78rem; }
 .document-count strong { color: #292821; font-size: 1.8rem; line-height: 1.1; }
+.integration-warning { display: flex; flex-direction: column; gap: 5px; margin: 0 0 14px; padding: 13px 16px; border: 1px solid #e7c78d; border-radius: 12px; background: #fff5df; color: #78531c; font-size: .82rem; line-height: 1.5; }
+.integration-warning strong { font-size: .88rem; }
+.integration-warning[hidden] { display: none; }
 .upload-zone { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 30px 20px 22px; border: 1.5px dashed #c9bca9; border-radius: 18px; background: #faf8f3; text-align: center; transition: border-color .2s, background .2s; }
 .upload-zone.drag-over { border-color: #a45e35; background: #f4eade; }
 .upload-symbol { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border-radius: 14px; background: #f0e4d7; color: #a45e35; font-size: 1.65rem; font-weight: 500; }

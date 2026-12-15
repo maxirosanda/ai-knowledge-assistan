@@ -6,6 +6,11 @@ from uuid import uuid4
 from app.core.config import get_settings
 from app.ingestion.planning import validate_upload, inspect_pdf, build_fragments, IngestionValidationError
 from app.ingestion.repository import SQLiteIngestionRepository
+from app.ingestion.ilovepdf import (
+    ILovePDFSplitter, ILovePDFError, ILovePDFConfigurationError, ILovePDFAuthenticationError,
+    ILovePDFTimeoutError, ILovePDFDownloadError, ILovePDFResponseError,
+    ILovePDFTransientError,
+)
 from app.ingestion.schemas import (
     DocumentRecord, DocumentFragment, DocumentType, ProcessingStatus,
     IngestionState, StageState, IngestionStage, IngestionEvent, IngestionEventType,
@@ -75,6 +80,93 @@ class IngestionService:
                 event_type=IngestionEventType.FRAGMENT_CREATED,
                 message="Fragmento planificado", details={"order": fragment.order,
                     "page_start": fragment.page_start, "page_end": fragment.page_end},
+            ))
+        return self.get(document_id)
+
+
+    async def split_pdf(self, document_id: str) -> IngestionResponse:
+        """Run the remote split stage only for PDFs longer than the configured range."""
+        doc = self.repository.get_document(document_id)
+        state = self.repository.get_state(document_id)
+        if not doc or not state:
+            raise KeyError(document_id)
+        if doc.document_type != DocumentType.PDF or not doc.page_count:
+            return self.get(document_id)
+        if doc.page_count <= self.settings.ingestion_fragment_pages:
+            # Explicit invariant: short PDFs remain a single logical fragment, no API call.
+            return self.get(document_id)
+        stage = next(item for item in state.stages if item.stage == IngestionStage.SPLITTING)
+        if stage.status == ProcessingStatus.COMPLETED:
+            return self.get(document_id)
+        now = datetime.now(timezone.utc)
+        stage.status = ProcessingStatus.PROCESSING
+        stage.started_at = now
+        stage.attempts += 1
+        state.status = ProcessingStatus.PROCESSING
+        state.current_stage = IngestionStage.SPLITTING
+        doc.status = ProcessingStatus.PROCESSING
+        doc.current_stage = IngestionStage.SPLITTING
+        self.repository.save_state(state)
+        self.repository.save_document(doc)
+        self.repository.add_event(IngestionEvent(
+            event_id=str(uuid4()), document_id=document_id,
+            event_type=IngestionEventType.STAGE_STARTED, stage=IngestionStage.SPLITTING,
+            message="Comenzó la división del PDF con iLovePDF",
+        ))
+        try:
+            splitter = ILovePDFSplitter(self.settings)
+            fragment_dir = self.settings.ingestion_storage_dir / "fragments" / document_id
+            fragments = await splitter.split(doc, fragment_dir)
+            self.repository.replace_fragments(document_id, fragments)
+            doc.fragment_ids = [item.fragment_id for item in fragments]
+            doc.updated_at = datetime.now(timezone.utc)
+            state.total_fragments = len(fragments)
+            state.completed_fragments = 0
+            stage.status = ProcessingStatus.COMPLETED
+            stage.completed_at = datetime.now(timezone.utc)
+            stage.error = None
+            state.status = ProcessingStatus.PENDING
+            state.current_stage = None
+            doc.status = ProcessingStatus.PENDING
+            doc.current_stage = None
+            self.repository.save_document(doc)
+            self.repository.save_state(state)
+            self.repository.add_event(IngestionEvent(
+                event_id=str(uuid4()), document_id=document_id,
+                event_type=IngestionEventType.STAGE_COMPLETED, stage=IngestionStage.SPLITTING,
+                message="PDF dividido correctamente en fragmentos consecutivos",
+                details={"fragment_count": len(fragments), "page_count": doc.page_count},
+            ))
+        except Exception as exc:
+            stage.status = ProcessingStatus.FAILED
+            error_codes = {
+                ILovePDFConfigurationError: IngestionErrorCode.ILOVEPDF_NOT_CONFIGURED,
+                ILovePDFAuthenticationError: IngestionErrorCode.ILOVEPDF_AUTHENTICATION_FAILED,
+                ILovePDFTimeoutError: IngestionErrorCode.ILOVEPDF_TIMEOUT,
+                ILovePDFDownloadError: IngestionErrorCode.ILOVEPDF_DOWNLOAD_INCOMPLETE,
+                ILovePDFResponseError: IngestionErrorCode.ILOVEPDF_UNEXPECTED_RESPONSE,
+                ILovePDFTransientError: IngestionErrorCode.ILOVEPDF_TRANSIENT_ERROR,
+            }
+            error_code = next((code for error_type, code in error_codes.items() if isinstance(exc, error_type)),
+                              IngestionErrorCode.INTERNAL_ERROR)
+            safe_message = (exc.args[0] if isinstance(exc, ILovePDFError) and exc.args
+                            else "Ocurrió un error interno durante la división del PDF")
+            stage.error = IngestionError(
+                code=error_code,
+                message=safe_message,
+                stage=IngestionStage.SPLITTING,
+                retryable=isinstance(exc, ILovePDFError) and exc.retryable,
+            )
+            state.status = ProcessingStatus.FAILED
+            doc.status = ProcessingStatus.FAILED
+            doc.errors.append(stage.error)
+            self.repository.save_document(doc)
+            self.repository.save_state(state)
+            self.repository.add_event(IngestionEvent(
+                event_id=str(uuid4()), document_id=document_id,
+                event_type=IngestionEventType.STAGE_FAILED, stage=IngestionStage.SPLITTING,
+                message="Falló la división del PDF con iLovePDF",
+                details={"error_code": exc.code},
             ))
         return self.get(document_id)
 

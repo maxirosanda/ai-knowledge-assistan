@@ -8,12 +8,28 @@ from app.ingestion.orchestrator import IngestionOrchestrator
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
 
 
+@router.get("/capabilities")
+async def get_ingestion_capabilities(service: IngestionService = Depends(get_ingestion_service)):
+    """Expose safe feature availability; never return credentials or their contents."""
+    return {
+        "ilovepdf_configured": bool((service.settings.ilovepdf_secret_key or "").strip()),
+        "fragment_pages": service.settings.ingestion_fragment_pages,
+        "message": None if (service.settings.ilovepdf_secret_key or "").strip() else
+            "Falta configurar ILOVEPDF_SECRET_KEY en el archivo .env. Los PDF de más de "
+            f"{service.settings.ingestion_fragment_pages} páginas no podrán dividirse. "
+            "Los PDF más cortos y los archivos TXT no necesitan iLovePDF.",
+    }
+
+
 @router.post("", response_model=IngestionResponse, status_code=status.HTTP_202_ACCEPTED)
 async def upload_document(file: UploadFile = File(...),
                           service: IngestionService = Depends(get_ingestion_service)):
     try:
         data = await file.read(service.settings.ingestion_max_file_size_mb * 1024 * 1024 + 1)
-        return service.receive(file.filename, file.content_type, data)
+        result = service.receive(file.filename, file.content_type, data)
+        if result.document.document_type.value == "pdf" and (result.document.page_count or 0) > service.settings.ingestion_fragment_pages:
+            return await service.split_pdf(result.document.document_id)
+        return result
     except IngestionValidationError as exc:
         status_code = 413 if exc.code == "archivo_demasiado_grande" else 400
         raise HTTPException(status_code=status_code, detail={"code": exc.code, "message": exc.message}) from None

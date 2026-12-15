@@ -53,6 +53,12 @@ class IngestionErrorCode(StrEnum):
     STAGE_NOT_CONFIGURED = "etapa_no_configurada"
     STAGE_TIMEOUT = "timeout_etapa"
     STAGE_RETRIES_EXHAUSTED = "reintentos_agotados"
+    ILOVEPDF_NOT_CONFIGURED = "ilovepdf_not_configured"
+    ILOVEPDF_AUTHENTICATION_FAILED = "ilovepdf_authentication_failed"
+    ILOVEPDF_TIMEOUT = "ilovepdf_timeout"
+    ILOVEPDF_DOWNLOAD_INCOMPLETE = "ilovepdf_incomplete_download"
+    ILOVEPDF_UNEXPECTED_RESPONSE = "ilovepdf_unexpected_response"
+    ILOVEPDF_TRANSIENT_ERROR = "ilovepdf_transient_error"
     INTERNAL_ERROR = "error_interno"
 
 
@@ -69,6 +75,8 @@ class DocumentFragment(BaseModel):
     fragment_id: str
     document_id: str
     order: int = Field(ge=1)
+    fragment_index: int = Field(default=1, ge=1)
+    total_fragments: int = Field(default=1, ge=1)
     page_start: int | None = Field(default=None, ge=1)
     page_end: int | None = Field(default=None, ge=1)
     status: ProcessingStatus = ProcessingStatus.PENDING

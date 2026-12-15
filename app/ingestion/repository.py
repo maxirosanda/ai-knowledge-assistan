@@ -40,6 +40,11 @@ class SQLiteIngestionRepository:
         with self._lock, self._connect() as db:
             db.executemany("INSERT OR REPLACE INTO ingestion_fragments VALUES (?,?,?)",
                            [(x.fragment_id, x.document_id, x.model_dump_json()) for x in fragments])
+    def replace_fragments(self, document_id: str, fragments: list[DocumentFragment]):
+        with self._lock, self._connect() as db:
+            db.execute("DELETE FROM ingestion_fragments WHERE document_id=?", (document_id,))
+            db.executemany("INSERT INTO ingestion_fragments VALUES (?,?,?)",
+                           [(x.fragment_id, x.document_id, x.model_dump_json()) for x in fragments])
     def get_fragments(self, document_id: str):
         with self._connect() as db:
             rows = db.execute("SELECT payload FROM ingestion_fragments WHERE document_id=? ORDER BY json_extract(payload,'$.order')", (document_id,)).fetchall()

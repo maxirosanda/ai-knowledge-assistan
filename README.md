@@ -96,15 +96,16 @@ Verificación: ejecutá `pytest`. Para una prueba real opcional, configurá `RUN
 
 ## Ingesta documental: contratos y orquestación
 
-El módulo independiente `app/ingestion/` incorpora recepción PDF/TXT, validación inicial, inspección real de páginas PDF con pypdf, planificación determinista de fragmentos, persistencia SQLite de documentos/fragmentos/estados/eventos/artefactos y contratos de las etapas. No implementa todavía iLovePDF, conversión multimodal, consolidación, chunking, embeddings ni indexación: sus puertos están definidos para inyectar implementaciones posteriores.
+El módulo independiente `app/ingestion/` incorpora recepción PDF/TXT, validación inicial, inspección real de páginas PDF con pypdf, planificación determinista de fragmentos, persistencia SQLite de documentos/fragmentos/estados/eventos/artefactos y contratos de las etapas. Incluye integración real con iLovePDF para la división de PDF extensos; la conversión multimodal, consolidación, chunking, embeddings e indexación siguen pendientes.
 
 Endpoints (requieren sesión autenticada y rol editor):
-- `POST /api/ingestion` — multipart `file`; registra documento y devuelve HTTP 202.
+- `POST /api/ingestion` — multipart `file`; registra documento y, para PDF de más de tres páginas, ejecuta la división con iLovePDF antes de devolver HTTP 202. Si falta `ILOVEPDF_SECRET_KEY`, el documento queda en estado fallido con un error tipado y la interfaz muestra el aviso de configuración.
+- `GET /api/ingestion/capabilities` — informa si iLovePDF está configurado y el límite de páginas por fragmento; nunca devuelve la clave ni otros secretos.
 - `GET /api/ingestion/{document_id}` — estado y fragmentos.
 - `GET /api/ingestion/{document_id}/events` — historial de eventos.
 - `POST /api/ingestion/{document_id}/retry` — reintenta únicamente etapas fallidas.
 
-Límites configurables: `INGESTION_MAX_FILE_SIZE_MB`, `INGESTION_MAX_PDF_PAGES`, `INGESTION_FRAGMENT_PAGES`, `INGESTION_MAX_CONCURRENCY`, `INGESTION_TIMEOUT_SECONDS`, `INGESTION_MAX_RETRIES`, `INGESTION_BACKOFF_SECONDS`, `INGESTION_STORAGE_DIR`. Los TXT se validan como UTF-8 y generan un fragmento lógico sin páginas originales. PDF de hasta tres páginas se representa con un único fragmento y la etapa de división queda completada sin invocar servicios externos. Los PDF mayores se planifican en rangos consecutivos de hasta tres páginas; la ejecución real de iLovePDF queda pendiente.
+Límites configurables: `INGESTION_MAX_FILE_SIZE_MB`, `INGESTION_MAX_PDF_PAGES`, `INGESTION_FRAGMENT_PAGES`, `INGESTION_MAX_CONCURRENCY`, `INGESTION_TIMEOUT_SECONDS`, `INGESTION_MAX_RETRIES`, `INGESTION_BACKOFF_SECONDS`, `INGESTION_STORAGE_DIR`. Los TXT se validan como UTF-8 y generan un fragmento lógico sin páginas originales. PDF de hasta tres páginas se representa con un único fragmento y la etapa de división queda completada sin invocar servicios externos. Los PDF mayores se dividen con iLoveAPI en bloques consecutivos de hasta tres páginas, guardados en `data/ingestion/fragments/{document_id}/` con nombres deterministas. La integración usa la Secret Key mediante `X-Api-Key` exclusivamente desde el backend, y permite configurar región, timeout, reintentos y backoff con `ILOVEPDF_SECRET_KEY`, `ILOVEPDF_REGION`, `ILOVEPDF_TIMEOUT_SECONDS`, `ILOVEPDF_MAX_RETRIES` e `ILOVEPDF_BACKOFF_SECONDS`. Para PDFs de hasta tres páginas no se invoca iLovePDF.
 
 Contrato de artefactos entre handlers: `conversions` (una entrada por fragmento, con `fragment_id`), `consolidated_markdown`, `semantic_chunks`, `content_validated` (booleano true) y `embeddings`. El orquestador bloquea las etapas posteriores cuando falta una conversión, Markdown consolidado, chunks, validación o embeddings. Las implementaciones especializadas deberán persistir sus resultados en esos contratos.
 
@@ -114,4 +115,4 @@ Luego de iniciar sesión, el panel **Documentos** permite a los usuarios con rol
 
 Al abrir **Ver estado** se muestran las etapas del pipeline, los fragmentos planificados y el historial de eventos. El endpoint `GET /api/ingestion` devuelve el listado persistido; `GET /api/ingestion/{document_id}` y `GET /api/ingestion/{document_id}/events` alimentan el detalle.
 
-**Alcance actual:** esta interfaz refleja fielmente los estados registrados por el módulo de ingesta. La recepción, validación y planificación quedan visibles; las etapas especializadas (iLovePDF, conversión Markdown, consolidación, chunking, embeddings e indexación) todavía no se ejecutan hasta implementar y conectar sus handlers.
+**Alcance actual:** esta interfaz refleja fielmente los estados registrados por el módulo de ingesta. La recepción, validación y división iLovePDF quedan visibles; conversión Markdown, consolidación, chunking, embeddings e indexación se conectarán en etapas posteriores.
