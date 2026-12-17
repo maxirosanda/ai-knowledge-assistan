@@ -21,19 +21,10 @@ Copy-Item .env.example .env
 ## Instalación (Linux / macOS)
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install -r requirements-dev.txt  # opcional, para ejecutar tests
-cp .env.example .env
-```
-
-## Ejecución
-
-Desde la raíz del proyecto:
-
-```bash
+py -3.12 -m venv .venv
+source .venv/Scripts/activate
+pip install -r requirements-dev.txt
+pytest
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
@@ -106,6 +97,17 @@ Endpoints (requieren sesión autenticada y rol editor):
 - `POST /api/ingestion/{document_id}/retry` — reintenta únicamente etapas fallidas.
 
 Límites configurables: `INGESTION_MAX_FILE_SIZE_MB`, `INGESTION_MAX_PDF_PAGES`, `INGESTION_FRAGMENT_PAGES`, `INGESTION_MAX_CONCURRENCY`, `INGESTION_TIMEOUT_SECONDS`, `INGESTION_MAX_RETRIES`, `INGESTION_BACKOFF_SECONDS`, `INGESTION_STORAGE_DIR`. Los TXT se validan como UTF-8 y generan un fragmento lógico sin páginas originales. PDF de hasta tres páginas se representa con un único fragmento y la etapa de división queda completada sin invocar servicios externos. Los PDF mayores se dividen con iLoveAPI en bloques consecutivos de hasta tres páginas, guardados en `data/ingestion/fragments/{document_id}/` con nombres deterministas. La integración usa la Secret Key mediante `X-Api-Key` exclusivamente desde el backend, y permite configurar región, timeout, reintentos y backoff con `ILOVEPDF_SECRET_KEY`, `ILOVEPDF_REGION`, `ILOVEPDF_TIMEOUT_SECONDS`, `ILOVEPDF_MAX_RETRIES` e `ILOVEPDF_BACKOFF_SECONDS`. Para PDFs de hasta tres páginas no se invoca iLovePDF.
+
+### División de PDF con iLovePDF API
+
+Flujo oficial usado por `app/ingestion/ilovepdf.py` (referencia: https://www.iloveapi.com/docs/api-reference):
+`GET api.ilovepdf.com/v1/start/split/{region}` → `POST {server}/v1/upload` → `POST {server}/v1/process` (`tool=split`, `split_mode=ranges`, `ranges=1-3,4-6,7`) → `GET {server}/v1/download/{task}` (ZIP) → `DELETE {server}/v1/task/{task}`. La autenticación usa el header `X-Api-Key` (solo backend; no funciona si el proyecto de iLoveAPI está restringido por dominio).
+
+- Un PDF de hasta 3 páginas es un único fragmento lógico y **nunca** invoca iLovePDF (tampoco exige `ILOVEPDF_SECRET_KEY`).
+- Uno más largo se divide en rangos consecutivos de hasta 3 páginas (1–3, 4–6, 7–9…); el último puede ser menor. Cada fragmento registra `page_start`, `page_end`, `fragment_index` y `total_fragments`, y se guarda como `data/ingestion/fragments/{document_id}/{document_id}_fragment_0001_pages_0001-0003.pdf`.
+- La documentación no define nombres ni orden de los archivos del ZIP: el orden se recupera comparando el texto de cada fragmento con el del original y, en PDFs escaneados (sin texto), se valida por cantidad de páginas esperada por rango. Cualquier discrepancia falla con error tipado y no deja archivos parciales.
+- Timeout por request (`ILOVEPDF_TIMEOUT_SECONDS`), tope total (`ILOVEPDF_TOTAL_TIMEOUT_SECONDS`), reintentos acotados con backoff exponencial (`ILOVEPDF_MAX_RETRIES`, `ILOVEPDF_BACKOFF_SECONDS`). `process` nunca se reenvía sobre la misma tarea: ante un fallo transitorio se abre una tarea nueva y la anterior se elimina.
+- La tarea remota se elimina siempre al terminar, con éxito o con error. No se registra contenido de los PDF, nombres de archivo del usuario ni credenciales.
 
 Contrato de artefactos entre handlers: `conversions` (una entrada por fragmento, con `fragment_id`), `consolidated_markdown`, `semantic_chunks`, `content_validated` (booleano true) y `embeddings`. El orquestador bloquea las etapas posteriores cuando falta una conversión, Markdown consolidado, chunks, validación o embeddings. Las implementaciones especializadas deberán persistir sus resultados en esos contratos.
 
