@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     app_base_url: str = "http://127.0.0.1:8000"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     openai_api_key: str = Field(default="", repr=False)
+    openai_embedding_model: Literal["text-embedding-3-small"] = "text-embedding-3-small"
+    openai_embedding_dimension: int = Field(default=1536, ge=1536, le=1536)
+    pinecone_api_key: str = Field(default="", repr=False)
+    pinecone_index_name: str = ""
+    pinecone_namespace: str = "documentos"
+    pinecone_upsert_batch_size: int = Field(default=100, ge=1, le=1000)
+    embedding_batch_size: int = Field(default=100, ge=1, le=2048)
     openai_model: str = "gpt-4o-mini"
     ingestion_markdown_model: str = "gpt-4o"
     ingestion_markdown_prompt_version: str = "1.0.0"

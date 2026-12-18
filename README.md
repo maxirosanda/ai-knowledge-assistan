@@ -21,7 +21,7 @@ Copy-Item .env.example .env
 ## Instalación (Linux / macOS)
 
 ```bash
-py -3.12 -m venv .venv
+python -m venv .venv
 source .venv/Scripts/activate
 pip install -r requirements-dev.txt
 pytest
@@ -215,3 +215,30 @@ Los marcadores que exceden `total_pages` siguen provocando el rechazo de la etap
 La segunda llamada a OpenAI ya no solicita anclas literales ni copia de fragmentos Markdown. El backend divide `document.md` en bloques indivisibles con identificadores locales (`B000001`, etc.) y conserva exactamente el texto original de cada bloque. OpenAI devuelve únicamente agrupaciones ordenadas de esos identificadores y metadatos semánticos. El backend exige que todos los IDs aparezcan exactamente una vez, en el orden original y sin huecos; luego reconstruye cada chunk desde el Markdown fuente y verifica que la concatenación sea idéntica antes de escribir `chunks.json` o habilitar embeddings.
 
 Las tablas, párrafos, encabezados, marcadores de página y bloques de código cercados se mantienen como unidades indivisibles. La conversión PDF→Markdown también elimina un envoltorio exterior ` ```markdown ` o ` ```md ` cuando cubre toda la respuesta, preservando los bloques de código legítimos que estén dentro del documento.
+
+## Embeddings y búsqueda semántica (OpenAI + Pinecone Serverless)
+
+La etapa posterior a la validación de chunks genera embeddings con `text-embedding-3-small` (1536 dimensiones) y los indexa en Pinecone Serverless, namespace `documentos` por defecto. La consulta semántica reutiliza exactamente el mismo servicio, modelo y dimensión.
+
+Agregar al `.env` (sin subirlo al repositorio):
+
+```dotenv
+OPENAI_API_KEY=...
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+OPENAI_EMBEDDING_DIMENSION=1536
+PINECONE_API_KEY=...
+PINECONE_INDEX_NAME=nombre-del-indice
+PINECONE_NAMESPACE=documentos
+PINECONE_UPSERT_BATCH_SIZE=100
+EMBEDDING_BATCH_SIZE=100
+```
+
+El índice Pinecone Serverless debe existir previamente y estar creado con dimensión **1536** y una métrica compatible con similitud coseno (recomendado: `cosine`). La aplicación valida la dimensión al conectarse; no crea ni modifica índices automáticamente.
+
+- **Ingesta:** después de generar y validar `chunks.json`, se ejecutan `embeddings` e `indexacion` automáticamente.
+- **IDs:** cada vector usa SHA-256 de `document_id:chunk_index:content_hash`. Reprocesar el mismo documento y el mismo contenido genera el mismo ID; cambiar el contenido produce un ID distinto. Antes del upsert se eliminan los vectores anteriores del mismo `document_id` en ese namespace, evitando que queden chunks obsoletos cuando cambia la segmentación o disminuye su cantidad.
+- **Metadatos:** `document_id`, `filename`, `page_start`, `page_end`, `chunk_index`, `chunk_id`, `content_hash` y `content`.
+- **Búsqueda:** `POST /api/ingestion/search`, autenticado, con JSON `{"query":"texto","top_k":5,"filters":{"document_id":{"$eq":"..."}}}`. `filters` acepta filtros nativos de metadatos de Pinecone; `top_k` admite de 1 a 100.
+- **Pruebas:** `pytest tests/test_vector_store.py -q`. Las pruebas usan dobles/mocks para OpenAI y Pinecone, no realizan llamadas externas ni requieren credenciales. La conexión real se valida al ejecutar la aplicación con las variables anteriores.
+
+No se registran claves ni tokens. Los errores externos se registran con `logger.exception` y los mensajes expuestos al cliente no incluyen credenciales.

@@ -38,7 +38,7 @@ def test_out_of_order_fragments_are_sorted_and_preserve_repeated_content(tmp_pat
     artifacts = {"conversions": [conversion(second, "<!-- Página original: 3 -->\nRepetido\n<!-- Página original: 4 -->"),
                                   conversion(first, "<!-- Página original: 1 -->\nRepetido\n<!-- Página original: 2 -->")]}
     result = MarkdownConsolidator(tmp_path).consolidate(doc, [second, first], artifacts)
-    content = Path(result["consolidation"]["path"]).read_text()
+    content = Path(result["consolidation"]["path"]).read_text(encoding="utf-8")
     assert content.index("Página original: 1") < content.index("Página original: 3")
     assert content.count("Repetido") == 2
     assert (Path(result["consolidation"]["path"]).parent / "fragments" / "fragment_001.md").is_file()
@@ -74,9 +74,9 @@ def test_single_part_and_retry_are_idempotent(tmp_path):
     first = asyncio.run(handler.execute(doc, [fragment], artifacts))
     second = asyncio.run(handler.execute(doc, [fragment], artifacts))
     path = Path(second["consolidation"]["path"])
-    assert path.read_text().count("Único") == 1
+    assert path.read_text(encoding="utf-8").count("Único") == 1
     assert first["consolidation"]["markdown_sha256"] == second["consolidation"]["markdown_sha256"]
-    metadata = json.loads((path.parent / "metadata.json").read_text())
+    metadata = json.loads((path.parent / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["original_filename"] == "source.pdf"
     assert metadata["page_count"] == 2
     assert metadata["consolidation_status"] == "completado"

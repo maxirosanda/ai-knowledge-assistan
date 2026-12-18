@@ -10,6 +10,9 @@ from app.ingestion.schemas import IngestionStage, ConversionResult
 from app.ingestion.consolidation import MarkdownConsolidationStageHandler
 from app.ingestion.semantic_chunking import SemanticChunkingStageHandler, SemanticChunkingError, reconstruct_markdown
 from app.ingestion.naming import document_storage_dir
+from app.ingestion.vector_stages import EmbeddingsStageHandler, PineconeIndexingStageHandler, ContentValidationStageHandler
+from app.services.vector_store import OpenAIEmbeddingService, PineconeVectorStore, VectorStoreError
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
 
@@ -20,12 +23,23 @@ def _build_orchestrator(service: IngestionService) -> IngestionOrchestrator:
         service.repository,
         handlers={IngestionStage.MARKDOWN_CONVERSION: MarkdownConversionStageHandler(converter),
                   IngestionStage.CONSOLIDATION: MarkdownConsolidationStageHandler(service.settings.ingestion_storage_dir),
-                  IngestionStage.SEMANTIC_CHUNKING: SemanticChunkingStageHandler(service.settings)},
+                  IngestionStage.SEMANTIC_CHUNKING: SemanticChunkingStageHandler(service.settings),
+                  IngestionStage.VALIDATION_OUTPUT: ContentValidationStageHandler(),
+                  IngestionStage.EMBEDDINGS: EmbeddingsStageHandler(service.settings),
+                  IngestionStage.INDEXING: PineconeIndexingStageHandler(service.settings)},
         concurrency=service.settings.ingestion_max_concurrency,
         timeout_seconds=service.settings.ingestion_timeout_seconds,
         max_retries=service.settings.ingestion_max_retries,
         backoff_seconds=service.settings.ingestion_backoff_seconds,
     )
+
+
+async def _run_vector_pipeline(orchestrator: IngestionOrchestrator, document_id: str):
+    for stage in (IngestionStage.VALIDATION_OUTPUT, IngestionStage.EMBEDDINGS, IngestionStage.INDEXING):
+        state = await orchestrator.run_stage(document_id, stage)
+        current = next(item for item in state.stages if item.stage == stage)
+        if current.status != "completado":
+            break
 
 
 @router.get("/capabilities")
@@ -34,6 +48,11 @@ async def get_ingestion_capabilities(service: IngestionService = Depends(get_ing
     return {
         "ilovepdf_configured": bool((service.settings.ilovepdf_public_key or "").strip() and (service.settings.ilovepdf_secret_key or "").strip()),
         "fragment_pages": service.settings.ingestion_fragment_pages,
+        "embeddings_configured": bool(service.settings.openai_api_key),
+        "pinecone_configured": bool(service.settings.pinecone_api_key and service.settings.pinecone_index_name),
+        "embedding_model": service.settings.openai_embedding_model,
+        "embedding_dimension": service.settings.openai_embedding_dimension,
+        "pinecone_namespace": service.settings.pinecone_namespace,
         "message": None if (service.settings.ilovepdf_secret_key or "").strip() else
             "Faltan configurar ILOVEPDF_PUBLIC_KEY e ILOVEPDF_SECRET_KEY en el archivo .env. Los PDF de más de "
             f"{service.settings.ingestion_fragment_pages} páginas no podrán dividirse. "
@@ -62,6 +81,7 @@ async def upload_document(file: UploadFile = File(...),
                     result = service.get(result.document.document_id)
                     if next(x for x in result.state.stages if x.stage == IngestionStage.CONSOLIDATION).status == "completado":
                         await orchestrator.run_stage(result.document.document_id, IngestionStage.SEMANTIC_CHUNKING)
+                        await _run_vector_pipeline(orchestrator, result.document.document_id)
                         result = service.get(result.document.document_id)
         else:
             orchestrator = _build_orchestrator(service)
@@ -69,6 +89,7 @@ async def upload_document(file: UploadFile = File(...),
             result = service.get(result.document.document_id)
             if next(x for x in result.state.stages if x.stage == IngestionStage.CONSOLIDATION).status == "completado":
                 await orchestrator.run_stage(result.document.document_id, IngestionStage.SEMANTIC_CHUNKING)
+                await _run_vector_pipeline(orchestrator, result.document.document_id)
                 result = service.get(result.document.document_id)
         return result
     except IngestionValidationError as exc:
@@ -176,6 +197,9 @@ async def run_semantic_chunking(document_id: str, service: IngestionService = De
             raise HTTPException(status_code=409, detail="Primero debe completarse la consolidación del Markdown")
     orchestrator = _build_orchestrator(service)
     state = await orchestrator.run_stage(document_id, IngestionStage.SEMANTIC_CHUNKING, force=True)
+    if next(x for x in state.stages if x.stage == IngestionStage.SEMANTIC_CHUNKING).status == "completado":
+        await _run_vector_pipeline(orchestrator, document_id)
+        state = service.repository.get_state(document_id)
     stage = next(x for x in state.stages if x.stage == IngestionStage.SEMANTIC_CHUNKING)
     if stage.status != "completado":
         detail = stage.error.message if stage.error else "Falló la segmentación semántica"
@@ -207,3 +231,22 @@ async def reconstruct_semantic_document(document_id: str, version: int, service:
         return reconstruct_markdown(path, document_id, version)
     except SemanticChunkingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+class SemanticSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=10000)
+    top_k: int = Field(default=5, ge=1, le=100)
+    filters: dict = Field(default_factory=dict)
+
+
+@router.post("/search")
+async def semantic_search(payload: SemanticSearchRequest, service: IngestionService = Depends(get_ingestion_service)):
+    """Search Pinecone with the exact same embedding model/dimension used by ingestion."""
+    try:
+        embedder = OpenAIEmbeddingService(service.settings.openai_api_key, batch_size=service.settings.embedding_batch_size, model=service.settings.openai_embedding_model, dimension=service.settings.openai_embedding_dimension)
+        store = PineconeVectorStore(service.settings.pinecone_api_key, service.settings.pinecone_index_name, service.settings.pinecone_namespace)
+        query_vector = await embedder.embed_query(payload.query)
+        result = await store.search(query_vector, top_k=payload.top_k, filters=payload.filters or None)
+        return {"model": embedder.MODEL, "dimension": embedder.DIMENSION, "namespace": store.namespace, **result}
+    except (VectorStoreError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
