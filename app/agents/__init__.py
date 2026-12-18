@@ -1,1 +1,1 @@
-"""LangGraph-compatible specialist nodes for the RAG workflow."""
+"""LangGraph-based specialist RAG workflow package."""

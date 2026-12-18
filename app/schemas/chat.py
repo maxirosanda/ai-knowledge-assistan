@@ -22,3 +22,4 @@ class ChatResponse(BaseModel):
     answer: str = Field(min_length=1)
     sources: list[ChatSource] = Field(default_factory=list)
     evidence_status: Literal["sufficient", "insufficient"]
+    trace: list[str] = Field(default_factory=list)

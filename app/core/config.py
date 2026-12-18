@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     rag_min_score: float = Field(default=0.25, ge=-1.0, le=1.0)
     rag_context_max_chars: int = Field(default=18000, ge=1000, le=100000)
+    rag_agent_max_iterations: int = Field(default=2, ge=1, le=5)
+    rag_agent_enabled: bool = True
     ingestion_markdown_model: str = "gpt-4o"
     ingestion_markdown_prompt_version: str = "1.0.0"
     ingestion_chunking_model: str = "gpt-4o-mini"

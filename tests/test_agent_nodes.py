@@ -304,3 +304,118 @@ async def test_validator_preserves_unsupported_claim_issue_and_can_recommend_abs
     assert validation.issues[0].claim_id == "C1"
     assert validation.issues[0].source_ids == ["v1"]
     assert "unknown-source" not in validation.issues[0].source_ids
+
+
+class SequenceChat(FakeChat):
+    def __init__(self, analyses, validations):
+        super().__init__()
+        self.analyses = list(analyses)
+        self.validations = list(validations)
+
+    async def generate_structured(self, **kwargs):
+        self.calls.append(kwargs)
+        model = kwargs["response_model"]
+        if model is AnalysisResult:
+            return self.analyses.pop(0)
+        return self.validations.pop(0)
+
+
+def specialist_analysis(source_id="v1"):
+    return AnalysisResult(
+        draft_answer="La ley de Ohm relaciona tensión, corriente y resistencia.",
+        summary="Relación eléctrica.",
+        claims=[Claim(id="C1", text="V = I · R", source_ids=[source_id])],
+    )
+
+
+def specialist_validation(status="approved", recommendation="respond"):
+    return ValidationResult(
+        status=status,
+        recommendation=recommendation,
+        feedback="Validación de prueba.",
+        validated_claim_ids=["C1"] if status == "approved" else [],
+    )
+
+
+@pytest.mark.asyncio
+async def test_supervisor_graph_normal_route(monkeypatch):
+    from app.agents.supervisor import build_rag_graph
+    from app.agents.state import create_initial_state
+
+    rag = fake_rag(matches=[match()], structured_result=None)
+    rag.chat = SequenceChat([specialist_analysis()], [specialist_validation()])
+    result = await build_rag_graph(rag, max_iterations=2).ainvoke(create_initial_state("pregunta"))
+    assert result["final_answer"].startswith("La ley de Ohm")
+    assert result["validation"].status == "approved"
+    assert result["retrieval_count"] == 1
+    assert any(item.startswith("supervisor[1]: finish") for item in result["trace"])
+
+
+@pytest.mark.asyncio
+async def test_supervisor_graph_requests_additional_retrieval_then_responds():
+    from app.agents.supervisor import build_rag_graph
+    from app.agents.state import create_initial_state
+
+    rag = fake_rag(matches=[match()])
+    rag.chat = SequenceChat(
+        [specialist_analysis(), specialist_analysis()],
+        [specialist_validation("needs_evidence", "retrieve"), specialist_validation()],
+    )
+    result = await build_rag_graph(rag, max_iterations=2).ainvoke(create_initial_state("pregunta"))
+    assert result["retrieval_count"] == 2
+    assert result["validation_count"] == 2
+    assert result["validation"].status == "approved"
+    assert result["final_answer"].startswith("La ley de Ohm")
+
+
+@pytest.mark.asyncio
+async def test_supervisor_graph_abstains_when_iteration_limit_is_reached():
+    from app.agents.supervisor import build_rag_graph
+    from app.agents.state import create_initial_state
+
+    rag = fake_rag(matches=[match()])
+    rag.chat = SequenceChat(
+        [specialist_analysis()],
+        [specialist_validation("needs_evidence", "retrieve")],
+    )
+    result = await build_rag_graph(rag, max_iterations=1).ainvoke(create_initial_state("pregunta"))
+    assert result["retrieval_count"] == 1
+    assert result["next_action"] == "abstain"
+    assert result["final_answer"].startswith("No puedo responder")
+
+
+@pytest.mark.asyncio
+async def test_supervisor_graph_abstains_on_specialist_error():
+    from app.agents.supervisor import build_rag_graph
+    from app.agents.state import create_initial_state
+
+    rag = fake_rag(matches=[match()], error=ChatProviderError("timeout"))
+    result = await build_rag_graph(rag, max_iterations=2).ainvoke(create_initial_state("pregunta"))
+    assert result["next_action"] == "abstain"
+    assert result["final_answer"].startswith("No puedo responder")
+    assert result["errors"]
+    assert any(item.startswith("retriever[") for item in result["trace"])
+
+
+class SequenceRetrieval(FakeRetrieval):
+    def __init__(self, batches):
+        super().__init__()
+        self.batches = list(batches)
+
+    async def retrieve(self, query, top_k):
+        self.calls.append((query, top_k))
+        return self.batches.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_retries_when_first_retrieval_has_no_evidence():
+    from app.agents.supervisor import build_rag_graph
+    from app.agents.state import create_initial_state
+
+    rag = fake_rag()
+    rag.retrieval = SequenceRetrieval([[], [match()]])
+    rag.chat = SequenceChat([specialist_analysis()], [specialist_validation()])
+    result = await build_rag_graph(rag, max_iterations=2).ainvoke(create_initial_state("pregunta"))
+    assert result["retrieval_count"] == 2
+    assert result["validation"].status == "approved"
+    assert result["final_answer"].startswith("La ley de Ohm")

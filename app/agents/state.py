@@ -131,6 +131,7 @@ class RAGState(TypedDict):
     revision_count: int
     validation_count: int
     errors: Annotated[list[WorkflowError], add]
+    trace: Annotated[list[str], add]
 
 
 def create_initial_state(question: str, top_k: int = 5) -> RAGState:
@@ -157,4 +158,5 @@ def create_initial_state(question: str, top_k: int = 5) -> RAGState:
         "revision_count": 0,
         "validation_count": 0,
         "errors": [],
+        "trace": [],
     }

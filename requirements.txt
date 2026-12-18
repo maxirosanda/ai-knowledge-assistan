@@ -12,3 +12,4 @@ pypdf==5.1.0
 httpx==0.28.1
 PyMuPDF==1.26.7
 pinecone==7.3.0
+langgraph==0.2.76
