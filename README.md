@@ -118,3 +118,63 @@ Luego de iniciar sesión, el panel **Documentos** permite a los usuarios con rol
 Al abrir **Ver estado** se muestran las etapas del pipeline, los fragmentos planificados y el historial de eventos. El endpoint `GET /api/ingestion` devuelve el listado persistido; `GET /api/ingestion/{document_id}` y `GET /api/ingestion/{document_id}/events` alimentan el detalle.
 
 **Alcance actual:** esta interfaz refleja fielmente los estados registrados por el módulo de ingesta. La recepción, validación y división iLovePDF quedan visibles; conversión Markdown, consolidación, chunking, embeddings e indexación se conectarán en etapas posteriores.
+
+
+## División de PDF con iLoveAPI
+
+La etapa de división usa la API REST oficial de iLoveAPI (iLovePDF) desde el backend.
+
+### Credenciales
+
+Configurar en `.env` (nunca en frontend ni en el repositorio):
+
+```dotenv
+ILOVEPDF_PUBLIC_KEY=identificador_publico_del_proyecto
+ILOVEPDF_SECRET_KEY=secreto_del_proyecto
+ILOVEPDF_REGION=us
+ILOVEPDF_TIMEOUT_SECONDS=120
+ILOVEPDF_MAX_RETRIES=2
+ILOVEPDF_BACKOFF_SECONDS=1
+```
+
+La autenticación oficial utiliza un JWT HS256 firmado localmente con `ILOVEPDF_SECRET_KEY`; el identificador público del proyecto se envía como `jti`. Las solicitudes se autentican mediante `Authorization: Bearer <JWT>`. El JWT y las claves permanecen en el backend.
+
+### Contrato utilizado
+
+1. `GET https://api.ilovepdf.com/v1/start/split/{region}` crea la tarea y devuelve `server` y `task`.
+2. `POST https://{server}/v1/upload` carga el PDF como multipart (`file`) junto con `task`; devuelve `server_filename`.
+3. `POST https://{server}/v1/process` procesa la tarea `split` con `split_mode: fixed_range` y `fixed_range: 3`.
+4. `GET https://{server}/v1/download/{task}` descarga el ZIP con los PDF generados.
+5. `DELETE https://{server}/v1/task/{task}` elimina la tarea remota (limpieza best-effort).
+
+Los PDF de hasta 3 páginas se mantienen como un único fragmento lógico y no llaman a iLoveAPI. Los más largos se dividen en rangos consecutivos de 3 páginas. Se valida el número de fragmentos, las páginas de cada PDF y la cobertura total. Los nombres locales son deterministas y están dentro de `data/ingestion/fragments/{document_id}/`.
+
+### Limitación relevante
+
+La API entrega los resultados empaquetados en ZIP. Se conserva el orden de las entradas del paquete y, cuando el PDF tiene texto extraíble, se contrasta el contenido de página con el original para recuperar el orden aunque los nombres remotos sean arbitrarios. En documentos escaneados sin texto extraíble no existe una clave de página original dentro de cada salida: se depende del orden de resultados que entrega iLoveAPI para `fixed_range`, y se valida la cantidad de páginas por fragmento. No se puede verificar semánticamente el orden de páginas de un PDF escaneado solo con su cantidad de páginas.
+
+Documentación oficial: [Getting started / autenticación](https://www.iloveapi.com/docs/pdf-guides/getting-started), [flujo de procesamiento](https://www.iloveapi.com/docs/pdf-guides/common), [Split PDF](https://www.iloveapi.com/docs/pdf-guides/split-pdf-api).
+
+## Conversión PDF a Markdown enriquecido (visión)
+
+La etapa de conversión procesa cada fragmento PDF con una llamada independiente a OpenAI Responses API. El backend renderiza todas las páginas del PDF del fragmento a PNG con PyMuPDF, extrae texto auxiliar y envía ambos tipos de entrada (`input_text` + `input_image`, detalle `high`) al modelo configurado.
+
+Variables configurables en `.env`:
+
+```env
+OPENAI_API_KEY=...
+INGESTION_MARKDOWN_MODEL=gpt-4o
+INGESTION_MARKDOWN_PROMPT_VERSION=1.0.0
+INGESTION_MARKDOWN_RENDER_DPI=160
+# INGESTION_MARKDOWN_PROMPT_PATH=app/ingestion/prompts/pdf_to_markdown_v1.md
+```
+
+El prompt versionado se encuentra en `app/ingestion/prompts/pdf_to_markdown_v1.md`. Para ejecutar únicamente esta etapa, abrí el detalle del documento en la interfaz y pulsá **Convertir fragmentos a Markdown**, o invocá `POST /api/ingestion/{document_id}/stages/markdown-conversion/run`. Cada resultado queda guardado como `.md` junto al PDF de su fragmento y registrado en los artefactos de ingesta. La validación exige una marca de página por cada página original y en orden; si falta una, la etapa falla y no se marca como completada.
+
+Esta implementación no ejecuta consolidación, chunking, embeddings ni indexación. El modelo visual predeterminado es `gpt-4o`; se puede cambiar por otro modelo habilitado para visión y Responses API en la cuenta.
+
+### Conversión automática de fragmentos PDF a Markdown
+
+Después de completar la división (o inmediatamente para PDF de hasta el límite configurado), la etapa `conversion_markdown` se ejecuta automáticamente. Cada fragmento se procesa mediante una llamada independiente a OpenAI con imágenes de sus páginas y texto extraído auxiliar. El proceso se detiene al terminar esta etapa; no ejecuta consolidación ni chunking.
+
+Si la conversión falla, el estado de la etapa queda como `fallido`, el detalle se guarda en el estado/eventos del documento y se muestra en la interfaz. Para documentos ya cargados, un usuario editor puede abrir el detalle y usar **Reintentar conversión a Markdown**.

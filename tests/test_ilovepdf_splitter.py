@@ -67,7 +67,7 @@ def document(tmp_path: Path, pages: int) -> DocumentRecord:
 async def test_splitter_preserves_ranges_order_and_exact_page_coverage(tmp_path, pages):
     ranges = make_page_ranges(pages, 3)
     fake = FakeClient(make_zip_in_provider_order([end-start+1 for start, end in ranges]))
-    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_secret_key": "test-secret"}), fake)
+    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_public_key": "test-public", "ilovepdf_secret_key": "test-secret"}), fake)
     fragments = await splitter.split(document(tmp_path, pages), tmp_path / "fragments")
 
     assert [(f.page_start, f.page_end) for f in fragments] == ranges
@@ -84,9 +84,11 @@ async def test_splitter_preserves_ranges_order_and_exact_page_coverage(tmp_path,
 @pytest.mark.asyncio
 async def test_up_to_three_pages_never_calls_ilovepdf(tmp_path, pages):
     fake = FakeClient(b"unused")
-    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_secret_key": "test-secret"}), fake)
-    with pytest.raises(ValueError):
-        await splitter.split(document(tmp_path, pages), tmp_path / "fragments")
+    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_public_key": "test-public", "ilovepdf_secret_key": "test-secret"}), fake)
+    fragments = await splitter.split(document(tmp_path, pages), tmp_path / "fragments")
+    assert len(fragments) == 1
+    assert (fragments[0].page_start, fragments[0].page_end) == (1, pages)
+    assert fragments[0].fragment_index == fragments[0].total_fragments == 1
     assert fake.calls == []
 
 
@@ -97,7 +99,7 @@ async def test_authentication_error_is_typed_and_not_retried():
         nonlocal calls
         calls += 1
         return httpx.Response(401, json={"message": "invalid key"})
-    settings = get_settings().model_copy(update={"ilovepdf_secret_key": "secret", "ilovepdf_max_retries": 3})
+    settings = get_settings().model_copy(update={"ilovepdf_public_key": "public", "ilovepdf_secret_key": "secret", "ilovepdf_max_retries": 3})
     client = ILovePDFClient(settings, httpx.MockTransport(handler))
     with pytest.raises(ILovePDFAuthenticationError):
         await client.start()
@@ -111,7 +113,7 @@ async def test_timeout_is_retried_then_returned_as_typed_error():
         nonlocal calls
         calls += 1
         raise httpx.ReadTimeout("simulated timeout")
-    settings = get_settings().model_copy(update={"ilovepdf_secret_key": "secret", "ilovepdf_max_retries": 1, "ilovepdf_backoff_seconds": 0.001})
+    settings = get_settings().model_copy(update={"ilovepdf_public_key": "public", "ilovepdf_secret_key": "secret", "ilovepdf_max_retries": 1, "ilovepdf_backoff_seconds": 0.001})
     client = ILovePDFClient(settings, httpx.MockTransport(handler))
     with pytest.raises(ILovePDFTimeoutError):
         await client.start()
@@ -122,7 +124,7 @@ async def test_timeout_is_retried_then_returned_as_typed_error():
 async def test_unexpected_start_response_is_typed():
     async def handler(request):
         return httpx.Response(200, json={"unexpected": True})
-    settings = get_settings().model_copy(update={"ilovepdf_secret_key": "secret"})
+    settings = get_settings().model_copy(update={"ilovepdf_public_key": "public", "ilovepdf_secret_key": "secret"})
     client = ILovePDFClient(settings, httpx.MockTransport(handler))
     with pytest.raises(ILovePDFResponseError):
         await client.start()
@@ -131,7 +133,7 @@ async def test_unexpected_start_response_is_typed():
 @pytest.mark.asyncio
 async def test_incomplete_download_is_rejected_and_partial_files_removed(tmp_path):
     fake = FakeClient(b"not-a-zip-and-not-a-pdf")
-    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_secret_key": "test-secret"}), fake)
+    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_public_key": "test-public", "ilovepdf_secret_key": "test-secret"}), fake)
     with pytest.raises(ILovePDFDownloadError):
         await splitter.split(document(tmp_path, 4), tmp_path / "fragments")
     assert list((tmp_path / "fragments").glob("*.pdf")) == []
@@ -141,7 +143,7 @@ async def test_incomplete_download_is_rejected_and_partial_files_removed(tmp_pat
 @pytest.mark.asyncio
 async def test_fragment_count_mismatch_is_rejected(tmp_path):
     fake = FakeClient(make_zip_in_provider_order([3]))
-    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_secret_key": "test-secret"}), fake)
+    splitter = ILovePDFSplitter(get_settings().model_copy(update={"ilovepdf_public_key": "test-public", "ilovepdf_secret_key": "test-secret"}), fake)
     with pytest.raises(ILovePDFDownloadError):
         await splitter.split(document(tmp_path, 7), tmp_path / "fragments")
 
@@ -188,8 +190,8 @@ async def test_ingestion_service_persists_typed_auth_failure(tmp_path, monkeypat
 
 def test_missing_api_key_fails_fast_with_actionable_configuration_error():
     from app.ingestion.ilovepdf import ILovePDFConfigurationError
-    settings = get_settings().model_copy(update={"ilovepdf_secret_key": "   "})
-    with pytest.raises(ILovePDFConfigurationError, match="ILOVEPDF_SECRET_KEY"):
+    settings = get_settings().model_copy(update={"ilovepdf_public_key": "public", "ilovepdf_secret_key": "   "})
+    with pytest.raises(ILovePDFConfigurationError, match="ILOVEPDF_PUBLIC_KEY"):
         ILovePDFClient(settings)
 
 
@@ -228,3 +230,43 @@ async def test_capabilities_reports_missing_configuration_without_exposing_secre
     assert payload["fragment_pages"] == 3
     assert "ILOVEPDF_SECRET_KEY" in payload["message"]
     assert "private-key-value" not in str(payload)
+
+
+def test_client_uses_official_bearer_jwt_with_both_project_keys():
+    import jwt as pyjwt
+    settings = get_settings().model_copy(update={
+        "ilovepdf_public_key": "public-project-id",
+        "ilovepdf_secret_key": "a-test-secret-key-that-is-long-enough-for-hs256",
+    })
+    client = ILovePDFClient(settings)
+    headers = client._headers()
+    assert headers["Authorization"].startswith("Bearer ")
+    token = headers["Authorization"].removeprefix("Bearer ")
+    payload = pyjwt.decode(token, settings.ilovepdf_secret_key, algorithms=["HS256"],
+                           options={"verify_exp": False, "verify_nbf": False})
+    assert payload["jti"] == "public-project-id"
+    assert payload["iss"] == ""
+    assert payload["aud"] == ""
+    assert "secret" not in str(headers).lower()
+
+
+@pytest.mark.asyncio
+async def test_process_uses_documented_fixed_range_contract():
+    captured = {}
+    async def handler(request):
+        captured["authorization"] = request.headers.get("Authorization", "")
+        captured["payload"] = request.read().decode()
+        return httpx.Response(200, json={"status": "TaskSuccess"})
+    settings = get_settings().model_copy(update={
+        "ilovepdf_public_key": "test-public",
+        "ilovepdf_secret_key": "a-test-secret-key-that-is-long-enough-for-hs256",
+    })
+    client = ILovePDFClient(settings, httpx.MockTransport(handler))
+    await client.process("api11.ilovepdf.com", "task-123", "server-file.pdf", "original.pdf")
+    import json
+    body = json.loads(captured["payload"])
+    assert captured["authorization"].startswith("Bearer ")
+    assert body["tool"] == "split"
+    assert body["split_mode"] == "fixed_range"
+    assert body["fixed_range"] == 3
+    assert body["files"] == [{"server_filename": "server-file.pdf", "filename": "original.pdf"}]

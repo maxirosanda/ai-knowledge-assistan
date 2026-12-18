@@ -76,3 +76,90 @@ def test_repository_lists_documents_newest_first(tmp_path):
     second = service.receive("second.txt", "text/plain", b"segundo")
     listed = service.repository.list_documents()
     assert [item.document_id for item in listed] == [second.document.document_id, first.document.document_id]
+
+
+def test_short_pdf_is_copied_to_filename_based_fragment_folder(tmp_path):
+    settings = get_settings().model_copy(update={"ingestion_storage_dir": tmp_path})
+    service = IngestionService(settings=settings)
+    result = service.receive("Teoría de Circuitos 1.pdf", "application/pdf", make_pdf(2))
+    fragment_path = Path(result.fragments[0].source_path)
+    assert fragment_path.is_file()
+    assert fragment_path.parent.parent.name == "fragments_pdfs"
+    assert fragment_path.parent.name.startswith("Teoria_de_Circuitos_1_")
+    assert fragment_path.name == "Teoria_de_Circuitos_1_fragment_0001_pages_0001-0002.pdf"
+    assert Path(result.document.source_path).parent.name == "uploads"
+
+
+def test_same_original_filename_gets_distinct_fragment_directories(tmp_path):
+    settings = get_settings().model_copy(update={"ingestion_storage_dir": tmp_path})
+    service = IngestionService(settings=settings)
+    first = service.receive("Electronica 1.pdf", "application/pdf", make_pdf(1))
+    second = service.receive("Electronica 1.pdf", "application/pdf", make_pdf(2))
+    first_dir = Path(first.fragments[0].source_path).parent
+    second_dir = Path(second.fragments[0].source_path).parent
+    assert first_dir != second_dir
+    assert first_dir.name.startswith("Electronica_1_")
+    assert second_dir.name.startswith("Electronica_1_")
+
+
+@pytest.mark.asyncio
+async def test_markdown_is_written_to_separate_filename_based_directory(tmp_path):
+    from types import SimpleNamespace
+    from app.ingestion.markdown_converter import OpenAIMarkdownConverter
+
+    settings = get_settings().model_copy(update={
+        "ingestion_storage_dir": tmp_path,
+        "openai_api_key": "test-key",
+    })
+    service = IngestionService(settings=settings)
+    received = service.receive("Teoría de Circuitos 1.pdf", "application/pdf", make_pdf(1))
+
+    class FakeResponses:
+        async def create(self, **kwargs):
+            return SimpleNamespace(output_text=(
+                "<!-- Página original: 1 -->\n\n"
+                "## Página\n\n"
+                "### Descripción visual añadida por el modelo\nSin figuras."
+            ))
+
+    fake_client = SimpleNamespace(responses=FakeResponses())
+    converter = OpenAIMarkdownConverter(settings, client=fake_client)
+    result = await converter.convert(received.document, received.fragments[0])
+    markdown_path = Path(result.markdown_path)
+    assert markdown_path.is_file()
+    assert markdown_path.parent.parent.name == "fragments_mardowns"
+    assert markdown_path.parent.name.startswith("Teoria_de_Circuitos_1_")
+    assert markdown_path.name == "Teoria_de_Circuitos_1_fragment_0001_pages_0001-0001.md"
+    assert "fragments_pdfs" not in markdown_path.parts
+
+
+
+def test_uploaded_original_is_stored_with_readable_filename_and_unique_suffix(tmp_path):
+    settings = get_settings().model_copy(update={"ingestion_storage_dir": tmp_path})
+    service = IngestionService(settings=settings)
+
+    first = service.receive("Teoría de Circuitos 1.pdf", "application/pdf", make_pdf(1))
+    second = service.receive("Teoría de Circuitos 1.pdf", "application/pdf", make_pdf(2))
+
+    first_upload = Path(first.document.source_path)
+    second_upload = Path(second.document.source_path)
+
+    assert first_upload.is_file()
+    assert second_upload.is_file()
+    assert first_upload.parent.name == "uploads"
+    assert first_upload.name.startswith("Teoria_de_Circuitos_1_")
+    assert first_upload.name.endswith(".pdf")
+    assert first_upload != second_upload
+    assert first.document.filename == "Teoría de Circuitos 1.pdf"
+    assert second.document.filename == "Teoría de Circuitos 1.pdf"
+
+
+def test_uploaded_text_file_keeps_original_readable_name(tmp_path):
+    settings = get_settings().model_copy(update={"ingestion_storage_dir": tmp_path})
+    service = IngestionService(settings=settings)
+    result = service.receive("Apuntes de clase.txt", "text/plain", b"Contenido")
+
+    upload_path = Path(result.document.source_path)
+    assert upload_path.is_file()
+    assert upload_path.name.startswith("Apuntes_de_clase_")
+    assert upload_path.suffix == ".txt"

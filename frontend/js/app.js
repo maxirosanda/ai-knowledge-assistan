@@ -187,6 +187,7 @@ const documentsList = document.getElementById('documents-list');
 const documentDetail = document.getElementById('document-detail');
 let selectedDocumentFiles = [];
 let selectedDocumentId = null;
+const autoConversionStarted = new Set();
 const stageLabels = {
   validacion: 'Validación del archivo', division: 'División en fragmentos',
   conversion_markdown: 'Conversión a Markdown', consolidacion: 'Consolidación',
@@ -282,14 +283,12 @@ uploadForm.addEventListener('submit', async event => {
         const detail = data.detail;
         throw new Error(typeof detail === 'string' ? detail : detail?.message || `Error HTTP ${response.status}`);
       }
-      if (data.state?.status === 'fallido') {
-        const splitting = (data.state.stages || []).find(stage => stage.stage === 'division');
-        const stageError = splitting?.error;
-        const message = stageError?.message || data.message || 'El documento se recibió, pero falló su procesamiento.';
+      if (data.document?.document_id) selectedDocumentId = data.document.document_id;
+      uploaded++;
+      const failedStage = (data.state?.stages || []).find(stage => stage.status === 'fallido');
+      if (failedStage) {
+        const message = failedStage.error?.message || `Falló la etapa ${stageLabels[failedStage.stage] || failedStage.stage}.`;
         errors.push(`${file.name}: ${message}`);
-        if (data.document?.document_id) selectedDocumentId = data.document.document_id;
-      } else {
-        uploaded++;
       }
     } catch (error) { errors.push(`${file.name}: ${error.message}`); }
   }
@@ -373,7 +372,17 @@ async function loadDocumentDetail(documentId, scroll = true) {
     summary.append(createStatus(item.state.status));
     const current = document.createElement('span');
     const currentStage = item.state.current_stage;
-    current.textContent = currentStage ? `Etapa actual: ${stageLabels[currentStage] || currentStage}` : 'Etapa actual: esperando implementación del pipeline';
+    const conversionState = (item.state.stages || []).find(stage => stage.stage === 'conversion_markdown');
+    const splitState = (item.state.stages || []).find(stage => stage.stage === 'division');
+    current.textContent = currentStage
+      ? `Etapa actual: ${stageLabels[currentStage] || currentStage}`
+      : conversionState?.status === 'fallido'
+        ? 'Etapa actual: conversión detenida por un error'
+        : conversionState?.status === 'completado'
+          ? 'Etapa actual: conversión terminada; esperando la siguiente etapa'
+          : splitState?.status === 'completado'
+            ? 'Etapa actual: listo para convertir a Markdown'
+            : 'Etapa actual: pendiente de procesamiento';
     const counts = document.createElement('span');
     counts.textContent = `${item.state.completed_fragments || 0}/${item.state.total_fragments || 0} fragmentos completados`;
     summary.append(current, counts);
@@ -388,6 +397,21 @@ async function loadDocumentDetail(documentId, scroll = true) {
         const error = document.createElement('p'); error.className = 'stage-error'; error.textContent = stage.error.message; stageContainer.append(error);
       }
     });
+    const conversionStage = (item.state.stages || []).find(stage => stage.stage === 'conversion_markdown');
+    const conversionButton = document.getElementById('run-markdown-conversion');
+    conversionButton.hidden = currentUserRole !== 'editor' || item.document.document_type !== 'pdf';
+    conversionButton.disabled = conversionStage?.status === 'completado' || (item.state.stages || []).some(stage => stage.stage === 'division' && stage.status !== 'completado');
+    conversionButton.textContent = conversionStage?.status === 'completado'
+      ? 'Conversión completada'
+      : conversionStage?.status === 'fallido'
+        ? 'Reintentar conversión a Markdown'
+        : 'Convertir fragmentos a Markdown';
+    const conversionFeedback = document.getElementById('conversion-feedback');
+    conversionFeedback.textContent = conversionStage?.status === 'fallido'
+      ? (conversionStage.error?.message || 'La conversión falló sin devolver un detalle. Revisá los eventos del documento y los logs del servidor.')
+      : conversionStage?.status === 'completado'
+        ? 'Conversión completada. Consolidación y chunking siguen pendientes.'
+        : '';
     const fragmentContainer = document.getElementById('detail-fragments'); fragmentContainer.replaceChildren();
     (item.fragments || []).forEach(fragment => {
       const row = document.createElement('div'); row.className = 'fragment-row';
@@ -403,10 +427,38 @@ async function loadDocumentDetail(documentId, scroll = true) {
       row.append(message, date); eventContainer.append(row);
     });
     if (!events.length) { const empty = document.createElement('p'); empty.textContent = 'Todavía no hay eventos.'; eventContainer.append(empty); }
+    // Existing documents that were split before this feature was installed also
+    // start Markdown conversion automatically when their detail is opened.
+    if (currentUserRole === 'editor' && item.document.document_type === 'pdf'
+        && conversionStage?.status === 'pendiente' && splitState?.status === 'completado'
+        && !autoConversionStarted.has(documentId)) {
+      autoConversionStarted.add(documentId);
+      conversionButton.click();
+    }
     if (scroll) documentDetail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) { uploadFeedback.textContent = error.message; }
 }
 document.getElementById('refresh-documents').addEventListener('click', loadDocuments);
+document.getElementById('run-markdown-conversion').addEventListener('click', async () => {
+  if (!selectedDocumentId) return;
+  const button = document.getElementById('run-markdown-conversion');
+  const feedback = document.getElementById('conversion-feedback');
+  button.disabled = true; button.textContent = 'Convirtiendo fragmentos…'; feedback.textContent = '';
+  try {
+    const response = await request(`/api/ingestion/${encodeURIComponent(selectedDocumentId)}/stages/markdown-conversion/run`, {
+      method: 'POST', headers: { 'Origin': window.location.origin }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : data.detail?.message || `Error HTTP ${response.status}`);
+    const stage = (data.state?.stages || []).find(item => item.stage === 'conversion_markdown');
+    if (stage?.status === 'fallido') throw new Error(stage.error?.message || 'La conversión no pudo completarse.');
+    feedback.textContent = 'Conversión a Markdown completada. Las etapas siguientes permanecen pendientes.';
+    await loadDocuments();
+  } catch (error) {
+    feedback.textContent = `No se pudo ejecutar la conversión: ${error.message || 'error desconocido'}. Revisá los eventos del documento y la consola del servidor.`;
+  }
+  finally { button.disabled = false; button.textContent = 'Convertir fragmentos a Markdown'; await loadDocumentDetail(selectedDocumentId, false); }
+});
 document.getElementById('close-detail').addEventListener('click', () => { documentDetail.hidden = true; selectedDocumentId = null; });
 
 // Actualización periódica mientras la sesión está activa.

@@ -14,11 +14,14 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import jwt
+import time
 from pypdf import PdfReader
 
 from app.core.config import Settings
 from app.ingestion.planning import make_page_ranges
 from app.ingestion.schemas import DocumentFragment, DocumentRecord
+from app.ingestion.naming import fragment_filename, safe_document_stem
 
 logger = logging.getLogger(__name__)
 
@@ -57,22 +60,35 @@ class ILovePDFTransientError(ILovePDFError):
 
 
 class ILovePDFClient:
-    """Small REST client based on the official X-Api-Key server auth contract."""
+    """REST client using iLoveAPI official HS256 Bearer JWT authentication."""
 
     API_BASE = "https://api.ilovepdf.com"
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
-        if not settings.ilovepdf_secret_key or not settings.ilovepdf_secret_key.strip():
-            raise ILovePDFConfigurationError("Falta configurar ILOVEPDF_SECRET_KEY en el archivo .env. Los PDF de más de 3 páginas no pueden dividirse hasta configurarla.")
+        if not (settings.ilovepdf_public_key or "").strip() or not (settings.ilovepdf_secret_key or "").strip():
+            raise ILovePDFConfigurationError(
+                "Falta configurar ILOVEPDF_PUBLIC_KEY e ILOVEPDF_SECRET_KEY en el archivo .env."
+            )
         self.settings = settings
         self.transport = transport
+        self._token: str | None = None
+        self._token_expires_at = 0
 
     def _headers(self) -> dict[str, str]:
-        # Never log or return this header. X-Api-Key is explicitly supported for server-side use.
-        return {"X-Api-Key": self.settings.ilovepdf_secret_key}
+        # iLoveAPI requires a locally signed HS256 JWT; public key is its jti.
+        now = int(time.time())
+        if self._token is None or now >= self._token_expires_at - 120:
+            delay = 5400  # Clock-skew allowance used by the official Python SDK.
+            payload = {
+                "iss": "", "aud": "", "iat": now - delay, "nbf": now - delay,
+                "exp": now + 3600 + delay, "jti": self.settings.ilovepdf_public_key,
+            }
+            self._token = jwt.encode(payload, self.settings.ilovepdf_secret_key, algorithm="HS256")
+            self._token_expires_at = now + 3600
+        return {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
 
     async def _request(self, method: str, url: str, *, files=None, data=None, json=None,
-                       content=None, expected: tuple[int, ...] = (200,)) -> httpx.Response:
+                       content=None, expected: tuple[int, ...] = (200, 201)) -> httpx.Response:
         last: Exception | None = None
         attempts = self.settings.ilovepdf_max_retries + 1
         for attempt in range(attempts):
@@ -224,22 +240,38 @@ class ILovePDFSplitter:
         return [indexed[index] for index in range(len(expected_ranges))]
 
     async def split(self, document: DocumentRecord, fragment_dir: Path) -> list[DocumentFragment]:
-        if not document.page_count or document.page_count <= self.settings.ingestion_fragment_pages:
-            raise ValueError("iLovePDF no debe invocarse para documentos de hasta tres páginas")
+        if not document.page_count:
+            raise ILovePDFResponseError("No se pudo determinar la cantidad de páginas del PDF")
         source = Path(document.source_path)
+        if document.page_count <= self.settings.ingestion_fragment_pages:
+            if not source.is_file():
+                raise ILovePDFResponseError("No se encontró el PDF original")
+            import hashlib
+            fragment_dir.mkdir(parents=True, exist_ok=True)
+            start, end = 1, document.page_count
+            target = fragment_dir / fragment_filename(document.filename, 1, start, end)
+            if source.resolve() != target.resolve():
+                temporary = target.with_suffix(target.suffix + ".tmp")
+                temporary.write_bytes(source.read_bytes())
+                temporary.replace(target)
+            return [DocumentFragment(
+                fragment_id=str(uuid4()), document_id=document.document_id, order=1,
+                fragment_index=1, total_fragments=1, page_start=start, page_end=end,
+                source_path=str(target), source_hash=hashlib.sha256(target.read_bytes()).hexdigest(),
+            )]
         if not source.is_file():
             raise ILovePDFResponseError("No se encontró el PDF original para dividir")
         expected_ranges = make_page_ranges(document.page_count, self.settings.ingestion_fragment_pages)
         server = task = None
         fragment_dir.mkdir(parents=True, exist_ok=True)
         # Remove leftovers from a previous failed attempt before creating deterministic outputs.
-        for stale in fragment_dir.glob(f"{document.document_id}_fragment_*"):
+        for stale in fragment_dir.glob(f"{safe_document_stem(document.filename)}_fragment_*"):
             if stale.is_file():
                 stale.unlink(missing_ok=True)
         try:
             server, task = await self.client.start()
             uploaded_name = await self.client.upload(server, task, source)
-            await self.client.process(server, task, uploaded_name, source.name)
+            await self.client.process(server, task, uploaded_name, document.filename)
             archive = await self.client.download(server, task)
             members = self._extract_pdf_members(archive)
             if len(members) != len(expected_ranges):
@@ -261,7 +293,7 @@ class ILovePDFSplitter:
                 actual_pages = self._page_count(payload)
                 if actual_pages != end - start + 1:
                     raise ILovePDFDownloadError("El orden o la cantidad de páginas de los fragmentos no es válido")
-                target = fragment_dir / f"{document.document_id}_fragment_{index:04d}_pages_{start:04d}-{end:04d}.pdf"
+                target = fragment_dir / fragment_filename(document.filename, index, start, end)
                 temporary = target.with_suffix(".pdf.tmp")
                 temporary.write_bytes(payload)
                 temporary.replace(target)
@@ -283,7 +315,7 @@ class ILovePDFSplitter:
             raise ILovePDFTimeoutError("Se agotó el tiempo de espera de iLovePDF") from None
         except Exception:
             # Never leave a partial set that could be mistaken for a complete split.
-            for partial in fragment_dir.glob(f"{document.document_id}_fragment_*"):
+            for partial in fragment_dir.glob(f"{safe_document_stem(document.filename)}_fragment_*"):
                 if partial.is_file():
                     partial.unlink(missing_ok=True)
             raise

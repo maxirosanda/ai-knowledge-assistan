@@ -11,6 +11,7 @@ from app.ingestion.ilovepdf import (
     ILovePDFTimeoutError, ILovePDFDownloadError, ILovePDFResponseError,
     ILovePDFTransientError,
 )
+from app.ingestion.naming import document_folder_name, fragment_filename, safe_document_stem
 from app.ingestion.schemas import (
     DocumentRecord, DocumentFragment, DocumentType, ProcessingStatus,
     IngestionState, StageState, IngestionStage, IngestionEvent, IngestionEventType,
@@ -32,7 +33,11 @@ class IngestionService:
         document_id = str(uuid4())
         digest = sha256(data).hexdigest()
         safe_suffix = ".pdf" if doc_type == DocumentType.PDF else ".txt"
-        stored_path = self.upload_dir / f"{document_id}{safe_suffix}"
+        # Keep the uploaded document's readable name in uploads/ as well.
+        # Use a filesystem-safe stem and a short document ID to avoid collisions
+        # without allowing path traversal or overwriting an earlier upload.
+        upload_stem = safe_document_stem(filename or f"document{safe_suffix}")
+        stored_path = self.upload_dir / f"{upload_stem}_{document_id[:8]}{safe_suffix}"
         stored_path.write_bytes(data)
         now = datetime.now(timezone.utc)
         doc = DocumentRecord(
@@ -44,6 +49,14 @@ class IngestionService:
         if doc_type == DocumentType.PDF:
             fragments = build_fragments(document_id, page_count, self.settings.ingestion_fragment_pages,
                                         str(stored_path), digest)
+            # Short PDFs skip iLovePDF but still receive a physical, consistently named fragment.
+            if page_count <= self.settings.ingestion_fragment_pages:
+                fragment_dir = self.settings.ingestion_storage_dir / "fragments_pdfs" / document_folder_name(doc.filename, document_id)
+                fragment_dir.mkdir(parents=True, exist_ok=True)
+                target = fragment_dir / fragment_filename(doc.filename, 1, 1, page_count)
+                target.write_bytes(data)
+                fragments[0].source_path = str(target)
+                fragments[0].source_hash = digest
             split_completed = page_count <= self.settings.ingestion_fragment_pages
         else:
             fragments = [DocumentFragment(
@@ -115,7 +128,8 @@ class IngestionService:
         ))
         try:
             splitter = ILovePDFSplitter(self.settings)
-            fragment_dir = self.settings.ingestion_storage_dir / "fragments" / document_id
+            fragment_dir = (self.settings.ingestion_storage_dir / "fragments_pdfs" /
+                            document_folder_name(doc.filename, document_id))
             fragments = await splitter.split(doc, fragment_dir)
             self.repository.replace_fragments(document_id, fragments)
             doc.fragment_ids = [item.fragment_id for item in fragments]

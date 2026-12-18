@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     openai_api_key: str = Field(default="", repr=False)
     openai_model: str = "gpt-4o-mini"
+    ingestion_markdown_model: str = "gpt-4o"
+    ingestion_markdown_prompt_version: str = "1.0.0"
+    ingestion_markdown_prompt_path: Path = PROJECT_ROOT / "app" / "ingestion" / "prompts" / "pdf_to_markdown_v1.md"
+    ingestion_markdown_render_dpi: int = Field(default=160, ge=100, le=300)
     openai_timeout_seconds: float = Field(default=30.0, gt=0, le=180)
     ingestion_max_file_size_mb: int = Field(default=50, ge=1, le=500)
     ingestion_max_pdf_pages: int = Field(default=500, ge=1, le=10000)
@@ -26,6 +30,7 @@ class Settings(BaseSettings):
     ingestion_max_retries: int = Field(default=3, ge=0, le=10)
     ingestion_backoff_seconds: float = Field(default=1.0, gt=0, le=60)
     ingestion_storage_dir: Path = PROJECT_ROOT / "data" / "ingestion"
+    ilovepdf_public_key: str = Field(default="", repr=False)
     ilovepdf_secret_key: str = Field(default="", repr=False)
     ilovepdf_region: Literal["", "eu", "us", "ca", "fr", "de", "pl", "in", "sg"] = "us"
     ilovepdf_timeout_seconds: float = Field(default=120.0, gt=0, le=1800)

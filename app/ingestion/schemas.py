@@ -118,6 +118,10 @@ class ConversionResult(BaseModel):
     markdown: str
     markdown_sha256: str
     model: str | None = None
+    status: str = "completado"
+    warnings: list[str] = Field(default_factory=list)
+    markdown_path: str | None = None
+    prompt_version: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
 

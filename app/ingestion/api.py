@@ -4,18 +4,32 @@ from app.ingestion.service import IngestionService, get_ingestion_service
 from app.ingestion.planning import IngestionValidationError
 from app.ingestion.schemas import IngestionResponse, IngestionRetryResponse, IngestionEvent, IngestionListResponse
 from app.ingestion.orchestrator import IngestionOrchestrator
+from app.ingestion.markdown_converter import OpenAIMarkdownConverter, MarkdownConversionStageHandler, MarkdownConversionError
+from app.ingestion.schemas import IngestionStage, ConversionResult
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
+
+
+def _build_orchestrator(service: IngestionService) -> IngestionOrchestrator:
+    converter = OpenAIMarkdownConverter(service.settings)
+    return IngestionOrchestrator(
+        service.repository,
+        handlers={IngestionStage.MARKDOWN_CONVERSION: MarkdownConversionStageHandler(converter)},
+        concurrency=service.settings.ingestion_max_concurrency,
+        timeout_seconds=service.settings.ingestion_timeout_seconds,
+        max_retries=service.settings.ingestion_max_retries,
+        backoff_seconds=service.settings.ingestion_backoff_seconds,
+    )
 
 
 @router.get("/capabilities")
 async def get_ingestion_capabilities(service: IngestionService = Depends(get_ingestion_service)):
     """Expose safe feature availability; never return credentials or their contents."""
     return {
-        "ilovepdf_configured": bool((service.settings.ilovepdf_secret_key or "").strip()),
+        "ilovepdf_configured": bool((service.settings.ilovepdf_public_key or "").strip() and (service.settings.ilovepdf_secret_key or "").strip()),
         "fragment_pages": service.settings.ingestion_fragment_pages,
         "message": None if (service.settings.ilovepdf_secret_key or "").strip() else
-            "Falta configurar ILOVEPDF_SECRET_KEY en el archivo .env. Los PDF de más de "
+            "Faltan configurar ILOVEPDF_PUBLIC_KEY e ILOVEPDF_SECRET_KEY en el archivo .env. Los PDF de más de "
             f"{service.settings.ingestion_fragment_pages} páginas no podrán dividirse. "
             "Los PDF más cortos y los archivos TXT no necesitan iLovePDF.",
     }
@@ -27,8 +41,16 @@ async def upload_document(file: UploadFile = File(...),
     try:
         data = await file.read(service.settings.ingestion_max_file_size_mb * 1024 * 1024 + 1)
         result = service.receive(file.filename, file.content_type, data)
-        if result.document.document_type.value == "pdf" and (result.document.page_count or 0) > service.settings.ingestion_fragment_pages:
-            return await service.split_pdf(result.document.document_id)
+        if result.document.document_type == "pdf":
+            if (result.document.page_count or 0) > service.settings.ingestion_fragment_pages:
+                result = await service.split_pdf(result.document.document_id)
+            # Step 3 starts automatically after successful splitting (or immediately
+            # for short PDFs, which are represented as one logical fragment).
+            split_state = next((item for item in result.state.stages if item.stage == IngestionStage.SPLITTING), None)
+            if split_state and split_state.status == "completado":
+                orchestrator = _build_orchestrator(service)
+                await orchestrator.run_stage(result.document.document_id, IngestionStage.MARKDOWN_CONVERSION)
+                result = service.get(result.document.document_id)
         return result
     except IngestionValidationError as exc:
         status_code = 413 if exc.code == "archivo_demasiado_grande" else 400
@@ -51,19 +73,45 @@ async def get_document(document_id: str, service: IngestionService = Depends(get
         raise HTTPException(status_code=404, detail="Documento no encontrado") from None
 
 
+@router.post("/{document_id}/stages/markdown-conversion/run", response_model=IngestionResponse)
+async def run_markdown_conversion(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
+    """Convert every PDF fragment independently; intentionally stops before consolidation."""
+    document = service.repository.get_document(document_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    if document.document_type != "pdf":
+        raise HTTPException(status_code=415, detail="La conversión visual a Markdown está disponible para PDF")
+    state = service.repository.get_state(document_id)
+    if not state:
+        raise HTTPException(status_code=404, detail="Estado de ingesta no encontrado")
+    split_stage = next((x for x in state.stages if x.stage == IngestionStage.SPLITTING), None)
+    if split_stage and split_stage.status != "completado":
+        raise HTTPException(status_code=409, detail="Primero debe completarse la división de los fragmentos")
+    try:
+        orchestrator = _build_orchestrator(service)
+        await orchestrator.run_stage(document_id, IngestionStage.MARKDOWN_CONVERSION)
+        return service.get(document_id)
+    except MarkdownConversionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Documento no encontrado") from None
+
+
+@router.get("/{document_id}/conversions", response_model=list[ConversionResult])
+async def get_markdown_conversions(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
+    if not service.repository.get_document(document_id):
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    artifacts = service.repository.get_artifacts(document_id)
+    return [ConversionResult.model_validate(item) for item in artifacts.get("conversions", [])]
+
+
 @router.post("/{document_id}/retry", response_model=IngestionRetryResponse)
 async def retry_document(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
     try:
-        # The executor is wired with no specialized handlers until their implementation prompts.
         state = service.repository.get_state(document_id)
         if state is None:
             raise KeyError(document_id)
-        orchestrator = IngestionOrchestrator(
-            service.repository, concurrency=service.settings.ingestion_max_concurrency,
-            timeout_seconds=service.settings.ingestion_timeout_seconds,
-            max_retries=service.settings.ingestion_max_retries,
-            backoff_seconds=service.settings.ingestion_backoff_seconds,
-        )
+        orchestrator = _build_orchestrator(service)
         stages = await orchestrator.retry_failed(document_id)
         updated = service.repository.get_state(document_id)
         return IngestionRetryResponse(document_id=document_id, retried_stages=stages,

@@ -126,8 +126,17 @@ class IngestionOrchestrator:
                             result = conversion_by_id[fragment.fragment_id]
                             if result.document_id != document_id or result.page_start != fragment.page_start or result.page_end != fragment.page_end:
                                 raise RuntimeError("Los metadatos de conversión no coinciden con el fragmento original")
+                            if result.status != "completado" or not result.markdown.strip():
+                                raise RuntimeError(f"La conversión del fragmento {fragment.order} no está completa")
                             if sha256(result.markdown.encode("utf-8")).hexdigest() != result.markdown_sha256:
                                 raise RuntimeError("El hash del Markdown no coincide")
+                            if fragment.page_start is not None and fragment.page_end is not None:
+                                markers = [int(value) for value in __import__("re").findall(r"<!--\s*Página original:\s*(\d+)\s*-->", result.markdown)]
+                                expected_pages = list(range(fragment.page_start, fragment.page_end + 1))
+                                if markers != expected_pages:
+                                    raise RuntimeError(f"El Markdown del fragmento {fragment.order} no contiene todas las marcas de página en orden")
+                            fragment.markdown_path = result.markdown_path
+                            fragment.markdown_hash = result.markdown_sha256
                         for fragment in fragments:
                             fragment.status = ProcessingStatus.COMPLETED
                             fragment.updated_at = datetime.now(timezone.utc)
@@ -150,7 +159,10 @@ class IngestionOrchestrator:
                         await asyncio.sleep(self.backoff_seconds * (2 ** attempt))
         stage_state.status = ProcessingStatus.FAILED
         code = IngestionErrorCode.STAGE_TIMEOUT if isinstance(last_error, asyncio.TimeoutError) else IngestionErrorCode.STAGE_RETRIES_EXHAUSTED
-        stage_state.error = IngestionError(code=code, message="La etapa falló; revisá el detalle técnico en los logs internos", stage=stage, retryable=True)
+        safe_detail = str(last_error) if isinstance(last_error, (RuntimeError, ValueError)) else "Revisá los logs internos para más detalles"
+        stage_state.error = IngestionError(code=code, message=f"La etapa falló: {safe_detail}", stage=stage, retryable=True)
+        if stage == IngestionStage.MARKDOWN_CONVERSION:
+            state.failed_fragments = max(1, len(fragments) - state.completed_fragments)
         state.status = ProcessingStatus.FAILED
         doc.status = ProcessingStatus.FAILED
         doc.errors.append(stage_state.error)
