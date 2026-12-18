@@ -40,7 +40,7 @@ class IngestionOrchestrator:
             event_type=event_type, stage=stage, message=message, details=details or {},
         ))
 
-    async def run_stage(self, document_id: str, stage: IngestionStage):
+    async def run_stage(self, document_id: str, stage: IngestionStage, force: bool = False):
         doc = self.repository.get_document(document_id)
         fragments = self.repository.get_fragments(document_id)
         state = self.repository.get_state(document_id)
@@ -49,8 +49,11 @@ class IngestionOrchestrator:
         stage_state = next((x for x in state.stages if x.stage == stage), None)
         if stage_state is None:
             raise ValueError("La etapa no corresponde a este tipo de documento")
-        if stage_state.status == ProcessingStatus.COMPLETED:
+        if stage_state.status == ProcessingStatus.COMPLETED and not force:
             return state
+        if force:
+            stage_state.status = ProcessingStatus.PENDING
+            stage_state.error = None
         handler = self.handlers.get(stage)
         if handler is None:
             stage_state.status = ProcessingStatus.FAILED

@@ -64,23 +64,38 @@ class IngestionService:
                 page_start=None, page_end=None, source_path=str(stored_path), source_hash=digest,
             )]
             split_completed = True
+        initial_artifacts = {}
+        if doc_type == DocumentType.TXT:
+            # TXT is already text: persist it as its single Markdown conversion, without iLovePDF/OpenAI.
+            markdown = data.decode("utf-8-sig")
+            markdown_hash = sha256(markdown.encode("utf-8")).hexdigest()
+            fragments[0].status = ProcessingStatus.COMPLETED
+            fragments[0].markdown_hash = markdown_hash
+            fragments[0].updated_at = now
+            initial_artifacts = {"conversions": [{
+                "document_id": document_id, "fragment_id": fragments[0].fragment_id,
+                "fragment_order": 1, "page_start": None, "page_end": None,
+                "markdown": markdown, "markdown_sha256": markdown_hash,
+                "status": "completado", "markdown_path": None,
+            }]}
         doc.fragment_ids = [x.fragment_id for x in fragments]
         stage_states = [
             StageState(stage=IngestionStage.VALIDATION, status=ProcessingStatus.COMPLETED,
                        completed_at=now),
             StageState(stage=IngestionStage.SPLITTING,
                        status=ProcessingStatus.COMPLETED if split_completed else ProcessingStatus.PENDING),
-            *[StageState(stage=stage) for stage in [
-                IngestionStage.MARKDOWN_CONVERSION, IngestionStage.CONSOLIDATION,
-                IngestionStage.SEMANTIC_CHUNKING, IngestionStage.VALIDATION_OUTPUT,
-                IngestionStage.EMBEDDINGS, IngestionStage.INDEXING,
-            ]]
+            *[StageState(stage=stage)
+              for stage in [IngestionStage.MARKDOWN_CONVERSION, IngestionStage.CONSOLIDATION,
+                            IngestionStage.SEMANTIC_CHUNKING, IngestionStage.VALIDATION_OUTPUT,
+                            IngestionStage.EMBEDDINGS, IngestionStage.INDEXING]]
         ]
         state = IngestionState(document_id=document_id, status=ProcessingStatus.PENDING,
                                total_fragments=len(fragments), stages=stage_states)
         self.repository.save_document(doc)
         self.repository.save_fragments(fragments)
         self.repository.save_state(state)
+        if initial_artifacts:
+            self.repository.save_artifacts(document_id, initial_artifacts)
         self.repository.add_event(IngestionEvent(
             event_id=str(uuid4()), document_id=document_id,
             event_type=IngestionEventType.DOCUMENT_RECEIVED,

@@ -6,6 +6,7 @@ from app.ingestion.schemas import IngestionResponse, IngestionRetryResponse, Ing
 from app.ingestion.orchestrator import IngestionOrchestrator
 from app.ingestion.markdown_converter import OpenAIMarkdownConverter, MarkdownConversionStageHandler, MarkdownConversionError
 from app.ingestion.schemas import IngestionStage, ConversionResult
+from app.ingestion.consolidation import MarkdownConsolidationStageHandler
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
 
@@ -14,7 +15,8 @@ def _build_orchestrator(service: IngestionService) -> IngestionOrchestrator:
     converter = OpenAIMarkdownConverter(service.settings)
     return IngestionOrchestrator(
         service.repository,
-        handlers={IngestionStage.MARKDOWN_CONVERSION: MarkdownConversionStageHandler(converter)},
+        handlers={IngestionStage.MARKDOWN_CONVERSION: MarkdownConversionStageHandler(converter),
+                  IngestionStage.CONSOLIDATION: MarkdownConsolidationStageHandler(service.settings.ingestion_storage_dir)},
         concurrency=service.settings.ingestion_max_concurrency,
         timeout_seconds=service.settings.ingestion_timeout_seconds,
         max_retries=service.settings.ingestion_max_retries,
@@ -51,6 +53,13 @@ async def upload_document(file: UploadFile = File(...),
                 orchestrator = _build_orchestrator(service)
                 await orchestrator.run_stage(result.document.document_id, IngestionStage.MARKDOWN_CONVERSION)
                 result = service.get(result.document.document_id)
+                if next(x for x in result.state.stages if x.stage == IngestionStage.MARKDOWN_CONVERSION).status == "completado":
+                    await orchestrator.run_stage(result.document.document_id, IngestionStage.CONSOLIDATION)
+                    result = service.get(result.document.document_id)
+        else:
+            orchestrator = _build_orchestrator(service)
+            await orchestrator.run_stage(result.document.document_id, IngestionStage.CONSOLIDATION)
+            result = service.get(result.document.document_id)
         return result
     except IngestionValidationError as exc:
         status_code = 413 if exc.code == "archivo_demasiado_grande" else 400
@@ -75,7 +84,7 @@ async def get_document(document_id: str, service: IngestionService = Depends(get
 
 @router.post("/{document_id}/stages/markdown-conversion/run", response_model=IngestionResponse)
 async def run_markdown_conversion(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
-    """Convert every PDF fragment independently; intentionally stops before consolidation."""
+    """Convert every PDF fragment independently, then publish the canonical Markdown."""
     document = service.repository.get_document(document_id)
     if not document:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
@@ -90,11 +99,25 @@ async def run_markdown_conversion(document_id: str, service: IngestionService = 
     try:
         orchestrator = _build_orchestrator(service)
         await orchestrator.run_stage(document_id, IngestionStage.MARKDOWN_CONVERSION)
+        current = service.repository.get_state(document_id)
+        conversion_state = next(x for x in current.stages if x.stage == IngestionStage.MARKDOWN_CONVERSION)
+        if conversion_state.status == "completado":
+            await orchestrator.run_stage(document_id, IngestionStage.CONSOLIDATION)
         return service.get(document_id)
     except MarkdownConversionError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     except KeyError:
         raise HTTPException(status_code=404, detail="Documento no encontrado") from None
+
+
+@router.post("/{document_id}/stages/consolidation/run", response_model=IngestionResponse)
+async def rebuild_consolidated_markdown(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
+    """Rebuild the canonical document from the stored fragment conversions."""
+    if not service.repository.get_document(document_id):
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    orchestrator = _build_orchestrator(service)
+    await orchestrator.run_stage(document_id, IngestionStage.CONSOLIDATION, force=True)
+    return service.get(document_id)
 
 
 @router.get("/{document_id}/conversions", response_model=list[ConversionResult])
