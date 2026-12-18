@@ -32,6 +32,7 @@ def test_chat_returns_answer_sources_and_evidence_status(client):
     assert response.status_code == 200
     data = response.json()
     assert data["answer"] == "Respuesta simulada"
+    assert data["conversation_id"]
     assert data["evidence_status"] == "sufficient"
     assert data["sources"][0]["filename"] == "apunte.md"
     assert fake.received == ("¿Qué es una resistencia?", 5)

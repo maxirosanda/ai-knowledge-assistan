@@ -26,7 +26,7 @@ def create_supervisor_node(max_iterations: int) -> Callable[[RAGState], dict[str
         errors = state.get("errors", [])
         recent_errors = [
             error for error in errors
-            if error.iteration >= iteration and error.code not in {"NO_EVIDENCE", "EMPTY_EVIDENCE_CONTEXT"}
+            if error.run_id == state.get("run_id", "") and error.iteration >= iteration and error.code not in {"NO_EVIDENCE", "EMPTY_EVIDENCE_CONTEXT"}
         ]
         failed_nodes = {error.node for error in recent_errors}
         if failed_nodes.intersection({"retriever", "analyst", "validator"}):
@@ -76,6 +76,7 @@ def _finalizer(state: RAGState) -> dict[str, Any]:
         )
     return {
         "final_answer": answer,
+        "conversation_history": [{"role": "assistant", "content": answer}],
         "next_action": "finish" if approved else "abstain",
         "trace": ["finalizer: respuesta validada" if approved else "finalizer: abstención segura"],
     }
@@ -86,7 +87,7 @@ def _route(state: RAGState) -> str:
     return action if action in {"retrieve", "finish", "abstain"} else "abstain"
 
 
-def build_rag_graph(rag_service: RAGService, max_iterations: int = 2):
+def build_rag_graph(rag_service: RAGService, max_iterations: int = 2, checkpointer=None):
     """Compile START -> Supervisor -> specialists -> Supervisor bounded graph."""
     limit = max(1, min(int(max_iterations), 5))
     builder = StateGraph(RAGState)
@@ -122,4 +123,4 @@ def build_rag_graph(rag_service: RAGService, max_iterations: int = 2):
     builder.add_edge("analyst", "validator")
     builder.add_edge("validator", "supervisor")
     builder.add_edge("finalizer", END)
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)

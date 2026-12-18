@@ -70,7 +70,8 @@ document.getElementById('logout-button').addEventListener('click', async () => {
 checkSession();
 
 
-// Chat de prueba: la conversación vive en memoria del navegador y no se persiste.
+// El UUID identifica el thread; el estado real de la conversación vive en SQLite del servidor.
+let activeConversationId = sessionStorage.getItem("aka_conversation_id") || null;
 const chatForm = document.getElementById('chat-form');
 const chatQuestion = document.getElementById('chat-question');
 const chatMessages = document.getElementById('chat-messages');
@@ -161,7 +162,7 @@ chatForm.addEventListener('submit', async (event) => {
         'Content-Type': 'application/json',
         'Origin': window.location.origin
       },
-      body: JSON.stringify({ question })
+      body: JSON.stringify({ question, ...(activeConversationId ? { conversation_id: activeConversationId } : {}) })
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -174,6 +175,10 @@ chatForm.addEventListener('submit', async (event) => {
       throw new Error(data.detail || messages[response.status] || `No se pudo obtener respuesta (HTTP ${response.status}).`);
     }
     pending.classList.remove('pending');
+    if (data.conversation_id) {
+      activeConversationId = data.conversation_id;
+      sessionStorage.setItem("aka_conversation_id", activeConversationId);
+    }
     updateFlow(Array.isArray(data.trace) && data.trace.length ? data.trace : [], data.trace?.length ? 'complete' : 'unavailable');
     pending.querySelector('.chat-message-body').textContent = data.answer || 'El modelo devolvió una respuesta vacía.';
     const meta = document.createElement('div');
@@ -216,6 +221,8 @@ chatQuestion.addEventListener('keydown', (event) => {
   }
 });
 document.getElementById('chat-clear').addEventListener('click', () => {
+  activeConversationId = null;
+  sessionStorage.removeItem('aka_conversation_id');
   chatMessages.replaceChildren();
   updateFlow([], 'idle');
   const empty = document.createElement('div');

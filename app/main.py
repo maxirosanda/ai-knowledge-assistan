@@ -1,5 +1,7 @@
 """FastAPI application factory, API security middleware and frontend."""
 from urllib.parse import urlsplit
+from contextlib import asynccontextmanager
+import logging
 import jwt
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -13,12 +15,28 @@ from app.ingestion.api import router as ingestion_router
 
 PUBLIC_API_PATHS = {"/api/auth/login"}
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+logger = logging.getLogger(__name__)
 
 def create_app() -> FastAPI:
     settings = get_settings()
     frontend_dir = settings.frontend_dir.resolve()
     index_file = frontend_dir / "index.html"
-    application = FastAPI(title=settings.app_name, version=settings.app_version, docs_url="/docs" if settings.is_development else None, redoc_url=None, openapi_url="/openapi.json" if settings.is_development else None)
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        # The SQLite file is local runtime data and is intentionally excluded from Git.
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+        checkpoint_path = settings.langgraph_checkpoint_path.resolve()
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            async with AsyncSqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+                application.state.langgraph_checkpointer = checkpointer
+                logger.info("LangGraph SQLite checkpointer inicializado en %s", checkpoint_path)
+                yield
+        except Exception:
+            logger.exception("No se pudo inicializar o utilizar el checkpointer SQLite de LangGraph.")
+            raise
+
+    application = FastAPI(lifespan=lifespan, title=settings.app_name, version=settings.app_version, docs_url="/docs" if settings.is_development else None, redoc_url=None, openapi_url="/openapi.json" if settings.is_development else None)
     application.include_router(api_router)
     application.include_router(auth_router)
     application.include_router(chat_router)

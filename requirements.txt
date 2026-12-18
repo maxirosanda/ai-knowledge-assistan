@@ -13,3 +13,7 @@ httpx==0.28.1
 PyMuPDF==1.26.7
 pinecone==7.3.0
 langgraph==0.2.76
+langgraph-checkpoint-sqlite==2.0.10
+
+# Compatibility: langgraph-checkpoint-sqlite 2.0.10 expects Thread.is_alive().
+aiosqlite==0.21.0

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from math import isfinite
 from operator import add
+from uuid import uuid4
 from typing import Annotated, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -107,6 +108,7 @@ class WorkflowError(StrictModel):
     message: str = Field(min_length=1)
     recoverable: bool
     iteration: int = Field(ge=0)
+    run_id: str = ""
 
 
 NextAction = Literal[
@@ -119,6 +121,8 @@ class RAGState(TypedDict):
 
     question: str
     top_k: int
+    run_id: str
+    conversation_history: Annotated[list[dict[str, str]], add]
     retrieval_query: str
     retrieved_documents: list[RetrievedDocument]
     sources: list[SourceReference]
@@ -146,6 +150,8 @@ def create_initial_state(question: str, top_k: int = 5) -> RAGState:
     return {
         "question": normalized_question,
         "top_k": top_k,
+        "run_id": str(uuid4()),
+        "conversation_history": [{"role": "user", "content": normalized_question}],
         "retrieval_query": normalized_question,
         "retrieved_documents": [],
         "sources": [],

@@ -250,3 +250,48 @@ El endpoint autenticado `POST /api/chat` recibe `question` y, opcionalmente, `to
 La respuesta contiene `answer`, `sources` (identificador del vector, documento, páginas, fragmento y score) y `evidence_status` (`sufficient` o `insufficient`). Si no hay coincidencias utilizables, la API informa que falta evidencia y no invoca al LLM, evitando que complete la respuesta con conocimiento externo.
 
 Variables opcionales: `RAG_MIN_SCORE=0.25` y `RAG_CONTEXT_MAX_CHARS=18000`. Ajustá el umbral según la métrica y la distribución de scores de tu índice Pinecone.
+
+## Persistencia de estado y continuidad conversacional (LangGraph + SQLite)
+
+El grafo RAG se compila con `AsyncSqliteSaver` y un archivo SQLite local. La ruta se configura con `LANGGRAPH_CHECKPOINT_PATH` (por defecto `data/checkpoints/langgraph.sqlite3`). La aplicación abre el checkpointer durante su lifespan y lo cierra al apagar; si no puede inicializarse, la aplicación no inicia. Los fallos de lectura/escritura durante una consulta devuelven HTTP 503 y se registran en el log del servidor; no se continúa silenciosamente sin persistencia.
+
+Cada conversación recibe un UUID (`conversation_id`). El navegador conserva ese identificador en `sessionStorage` y lo envía en los mensajes siguientes; **Limpiar chat** crea una conversación nueva. El backend valida que sea UUID y construye el `thread_id` combinándolo con el usuario autenticado (`usuario:uuid`). Así, dos cuentas no pueden acceder al mismo hilo aunque presenten el mismo UUID. Si no se envía identificador, el servidor crea uno nuevo. El mismo `thread_id` recupera el checkpoint anterior y agrega el nuevo turno.
+
+El estado del grafo conserva la pregunta actual, parámetros de recuperación, historial acotado de hasta 10 intervenciones previas que el Analyst utiliza solo para resolver referencias conversacionales, documentos recuperados (incluido su contenido), fuentes/metadatos, análisis estructurado, validación, respuesta final, contadores, errores tipados y traza. El historial conversacional no se considera evidencia: toda afirmación debe seguir respaldada por fragmentos recuperados desde Pinecone. El estado no contiene clientes, embeddings de consulta ni credenciales/API keys.
+
+### Qué persiste cada componente
+
+1. **Pinecone:** conocimiento documental vectorizado, fragmentos y metadatos indexados. No guarda el estado de ejecución del grafo.
+2. **Estado de LangGraph:** valores compartidos entre Supervisor, Retriever, Analyst y Validator mientras se ejecuta una consulta.
+3. **Checkpointer:** snapshots/versiones de ese estado vinculados a `thread_id`; permite recuperar la ejecución y continuar el mismo hilo.
+4. **Memoria conversacional:** turnos previos de usuario/asistente usados como contexto lingüístico entre preguntas. En esta implementación se guardan dentro del estado checkpointed y se limitan a las últimas 10 intervenciones que se envían al Analyst; no reemplazan la recuperación documental ni autorizan respuestas sin evidencia.
+
+### Retención y eliminación
+
+La retención es **indefinida hasta eliminación manual**: SQLite no aplica expiración automática en esta configuración. El archivo queda en `data/checkpoints/`, excluido de Git por la regla `data/` de `.gitignore`. Para eliminar todos los hilos/checkpoints, detené el servidor y borrá el archivo indicado por `LANGGRAPH_CHECKPOINT_PATH` (y sus archivos auxiliares `-wal`/`-shm`, si existen). Esto elimina también el historial conversacional guardado allí. No se guardan secretos; el contenido de documentos y conversaciones sí queda persistido localmente, por lo que el directorio debe protegerse con permisos del sistema operativo y copias de seguridad apropiadas.
+
+### Verificación
+
+`pytest tests/test_langgraph_checkpoint.py` verifica que dos invocaciones con el mismo `thread_id` recuperan el estado anterior, que otro `thread_id` permanece aislado y que el estado sobrevive al cierre y reapertura del checkpointer. No consume tokens ni requiere conexión a Pinecone/OpenAI.
+
+
+## Compatibilidad SQLite de LangGraph
+
+El proyecto fija `aiosqlite==0.21.0` porque la versión utilizada de
+`langgraph-checkpoint-sqlite` todavía consulta `Connection.is_alive()`.
+`aiosqlite 0.22.0` cambió la implementación de `Connection` y eliminó ese
+método, lo que provoca `AttributeError: 'Connection' object has no attribute
+'is_alive'` al iniciar el primer checkpoint. No actualices `aiosqlite` a 0.22.x
+sin actualizar y verificar también la versión del paquete de checkpoint.
+
+Si ya tenías el entorno virtual creado, aplicá la versión fijada con:
+
+```powershell
+python -m pip install --force-reinstall "aiosqlite==0.21.0"
+python -m pip check
+pytest tests/test_langgraph_checkpoint.py -v
+pytest
+```
+
+`conversation_id` debe ser un UUID válido. Si se omite, el backend genera uno
+nuevo; si se envía un valor mal formado, la API responde HTTP 422.

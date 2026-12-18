@@ -65,6 +65,7 @@ def _safe_error(node: str, code: str, message: str, state: RAGState, recoverable
             message=message,
             recoverable=recoverable,
             iteration=max(0, int(state.get("iteration_count", 0))),
+            run_id=str(state.get("run_id", "")),
         )]
     }
 
@@ -184,10 +185,17 @@ def create_analyst_node(rag_service: RAGService) -> Callable[[RAGState], Any]:
                 return _safe_error(
                     "analyst", "EMPTY_EVIDENCE_CONTEXT", "No se pudo construir contexto documental utilizable.", state, True
                 )
+            history = state.get("conversation_history", [])[:-1]
+            history_text = "\n".join(
+                f"{item.get('role', 'user')}: {item.get('content', '')}"
+                for item in history[-10:]
+                if isinstance(item, dict) and item.get("content")
+            )
             result = await rag_service.chat.generate_structured(
                 system_prompt=ANALYST_SYSTEM_PROMPT,
                 user_prompt=(
-                    f"PREGUNTA ORIGINAL:\n{state['question']}\n\n"
+                    (f"CONTEXTO CONVERSACIONAL PREVIO (solo para interpretar referencias; no es evidencia documental):\n{history_text}\n\n" if history_text else "")
+                    + f"PREGUNTA ORIGINAL:\n{state['question']}\n\n"
                     f"EVIDENCIA DOCUMENTAL (los IDs son los únicos IDs citables):\n{context}\n\n"
                     "Prepará una respuesta y descomponé sus afirmaciones verificables."
                 ),
