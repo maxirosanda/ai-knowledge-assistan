@@ -1,6 +1,12 @@
 """Reusable asynchronous OpenAI chat service. RAG context can be injected later."""
+from typing import TypeVar
+
 from openai import AsyncOpenAI, APIConnectionError, APIStatusError, APITimeoutError, AuthenticationError, RateLimitError
+from pydantic import BaseModel
+
 from app.core.config import Settings, get_settings
+
+T = TypeVar("T", bound=BaseModel)
 
 
 class ChatProviderError(Exception):
@@ -19,9 +25,28 @@ class OpenAIChatService:
             max_retries=1,
         )
 
-    async def generate_answer(self, question: str, context: str | None = None) -> str:
+    def _translate_provider_error(self, exc: Exception) -> ChatProviderError:
+        if isinstance(exc, ChatProviderError):
+            return exc
+        if isinstance(exc, AuthenticationError):
+            return ChatProviderError("authentication")
+        if isinstance(exc, RateLimitError):
+            return ChatProviderError("rate_limit")
+        if isinstance(exc, APITimeoutError):
+            return ChatProviderError("timeout")
+        if isinstance(exc, APIConnectionError):
+            return ChatProviderError("connection")
+        if isinstance(exc, APIStatusError):
+            return ChatProviderError("provider_unavailable" if exc.status_code >= 500 else "provider_error")
+        return ChatProviderError("provider_error")
+
+    def _ensure_configured(self) -> None:
         if not self.settings.openai_api_key and self.client is None:
             raise ChatProviderError("not_configured")
+
+    async def generate_answer(self, question: str, context: str | None = None) -> str:
+        """Generate plain text through the shared asynchronous OpenAI client."""
+        self._ensure_configured()
         messages = []
         if context:
             messages.append({
@@ -51,20 +76,40 @@ class OpenAIChatService:
             return answer.strip()
         except ChatProviderError:
             raise
-        except AuthenticationError as exc:
-            raise ChatProviderError("authentication") from exc
-        except RateLimitError as exc:
-            raise ChatProviderError("rate_limit") from exc
-        except APITimeoutError as exc:
-            raise ChatProviderError("timeout") from exc
-        except APIConnectionError as exc:
-            raise ChatProviderError("connection") from exc
-        except APIStatusError as exc:
-            if exc.status_code >= 500:
-                raise ChatProviderError("provider_unavailable") from exc
-            raise ChatProviderError("provider_error") from exc
         except Exception as exc:
-            raise ChatProviderError("provider_error") from exc
+            raise self._translate_provider_error(exc) from exc
+
+    async def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[T],
+    ) -> T:
+        """Return a Pydantic-validated structured completion using the same client.
+
+        This deliberately centralizes model selection, transport and provider error
+        mapping instead of creating a second OpenAI client in the agent layer.
+        """
+        self._ensure_configured()
+        try:
+            result = await self.client.chat.completions.parse(
+                model=self.settings.openai_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format=response_model,
+            )
+            message = result.choices[0].message if result.choices else None
+            parsed = getattr(message, "parsed", None) if message else None
+            if parsed is None:
+                raise ChatProviderError("empty_response")
+            return response_model.model_validate(parsed)
+        except ChatProviderError:
+            raise
+        except Exception as exc:
+            raise self._translate_provider_error(exc) from exc
 
 
 _service: OpenAIChatService | None = None

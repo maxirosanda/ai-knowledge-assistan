@@ -57,7 +57,7 @@ class ContextBuilder:
             page_start, page_end = metadata.get("page_start"), metadata.get("page_end")
             chunk_index = metadata.get("chunk_index")
             source_id = match["id"]
-            label = f"Fuente {len(sources) + 1}: {filename}"
+            label = f"Fuente {len(sources) + 1} | ID: {source_id}: {filename}"
             page = self._page_label(metadata)
             if page:
                 label += f" ({page})"
