@@ -1,19 +1,17 @@
-"""Chat HTTP endpoint; provider logic lives in the service layer."""
+"""Evidence-grounded RAG chat endpoint."""
 from fastapi import APIRouter, Depends, HTTPException
 from app.schemas.chat import ChatRequest, ChatResponse
-from app.services.openai_service import ChatProviderError, OpenAIChatService, get_openai_chat_service
+from app.services.openai_service import ChatProviderError
+from app.services.vector_store import VectorStoreError
+from app.services.rag_service import RAGService, get_rag_service
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
 @router.post("", response_model=ChatResponse)
-async def chat(
-    payload: ChatRequest,
-    service: OpenAIChatService = Depends(get_openai_chat_service),
-) -> ChatResponse:
+async def chat(payload: ChatRequest, service: RAGService = Depends(get_rag_service)) -> ChatResponse:
     try:
-        answer = await service.generate_answer(payload.question, context=None)
-        return ChatResponse(answer=answer, model=service.settings.openai_model)
+        return await service.answer(payload.question, top_k=payload.top_k)
     except ChatProviderError as exc:
         mapping = {
             "not_configured": (503, "El servicio de IA no está configurado"),
@@ -27,3 +25,5 @@ async def chat(
         }
         status, message = mapping.get(exc.kind, (502, "No se pudo procesar la consulta"))
         raise HTTPException(status_code=status, detail=message) from None
+    except VectorStoreError:
+        raise HTTPException(status_code=503, detail="No se pudo recuperar la evidencia documental. Revisá la configuración y los logs del servidor.") from None

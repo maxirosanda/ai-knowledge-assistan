@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     pinecone_upsert_batch_size: int = Field(default=100, ge=1, le=1000)
     embedding_batch_size: int = Field(default=100, ge=1, le=2048)
     openai_model: str = "gpt-4o-mini"
+    rag_min_score: float = Field(default=0.25, ge=-1.0, le=1.0)
+    rag_context_max_chars: int = Field(default=18000, ge=1000, le=100000)
     ingestion_markdown_model: str = "gpt-4o"
     ingestion_markdown_prompt_version: str = "1.0.0"
     ingestion_chunking_model: str = "gpt-4o-mini"

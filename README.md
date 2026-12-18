@@ -228,7 +228,7 @@ OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 OPENAI_EMBEDDING_DIMENSION=1536
 PINECONE_API_KEY=...
 PINECONE_INDEX_NAME=nombre-del-indice
-PINECONE_NAMESPACE=documentos
+PINECONE_NAMESPACE=documents
 PINECONE_UPSERT_BATCH_SIZE=100
 EMBEDDING_BATCH_SIZE=100
 ```
@@ -242,3 +242,11 @@ El índice Pinecone Serverless debe existir previamente y estar creado con dimen
 - **Pruebas:** `pytest tests/test_vector_store.py -q`. Las pruebas usan dobles/mocks para OpenAI y Pinecone, no realizan llamadas externas ni requieren credenciales. La conexión real se valida al ejecutar la aplicación con las variables anteriores.
 
 No se registran claves ni tokens. Los errores externos se registran con `logger.exception` y los mensajes expuestos al cliente no incluyen credenciales.
+
+## Chat RAG (búsqueda y respuesta con evidencia)
+
+El endpoint autenticado `POST /api/chat` recibe `question` y, opcionalmente, `top_k` (1–20; predeterminado 5). Genera el embedding con el mismo `text-embedding-3-small` de la ingesta (1536 dimensiones), consulta Pinecone en el mismo namespace configurado para la ingesta (`PINECONE_NAMESPACE`), descarta coincidencias por debajo de `RAG_MIN_SCORE` y arma un contexto limitado por `RAG_CONTEXT_MAX_CHARS`. El LLM recibe instrucciones explícitas para responder únicamente con ese contexto.
+
+La respuesta contiene `answer`, `sources` (identificador del vector, documento, páginas, fragmento y score) y `evidence_status` (`sufficient` o `insufficient`). Si no hay coincidencias utilizables, la API informa que falta evidencia y no invoca al LLM, evitando que complete la respuesta con conocimiento externo.
+
+Variables opcionales: `RAG_MIN_SCORE=0.25` y `RAG_CONTEXT_MAX_CHARS=18000`. Ajustá el umbral según la métrica y la distribución de scores de tu índice Pinecone.

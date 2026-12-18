@@ -139,8 +139,22 @@ chatForm.addEventListener('submit', async (event) => {
     pending.querySelector('.chat-message-body').textContent = data.answer || 'El modelo devolvió una respuesta vacía.';
     const meta = document.createElement('div');
     meta.className = 'chat-message-meta';
-    meta.textContent = `Respondió ${data.model || 'el modelo configurado'}`;
+    meta.textContent = data.evidence_status === 'sufficient'
+      ? `Evidencia suficiente · ${data.sources?.length || 0} fuente(s)`
+      : 'Evidencia insuficiente';
     pending.append(meta);
+    if (Array.isArray(data.sources) && data.sources.length) {
+      const sourceList = document.createElement('ul');
+      sourceList.className = 'chat-sources';
+      data.sources.forEach((source) => {
+        const item = document.createElement('li');
+        const pages = source.page_start == null ? '' : source.page_end == null || source.page_end === source.page_start
+          ? ` · pág. ${source.page_start}` : ` · págs. ${source.page_start}-${source.page_end}`;
+        item.textContent = `${source.filename}${pages} · fragmento ${source.chunk_index ?? 's/d'}`;
+        sourceList.append(item);
+      });
+      pending.append(sourceList);
+    }
     chatConnection.innerHTML = '<span class="status-dot"></span> Respuesta recibida';
   } catch (error) {
     pending.classList.remove('pending');
