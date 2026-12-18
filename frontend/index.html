@@ -69,6 +69,7 @@
           </section>
         </section>
 
+        <div class="chat-workspace">
         <section id="chat-panel" class="chat-panel" aria-labelledby="chat-title" hidden>
           <div class="chat-heading">
             <div>
@@ -92,6 +93,38 @@
           </form>
           <div class="chat-footnote"><span>Enter para enviar · Shift + Enter para salto de línea</span><button id="chat-clear" class="text-button" type="button">Limpiar conversación</button></div>
         </section>
+        <aside id="ai-flow-panel" class="ai-flow-panel" aria-labelledby="ai-flow-title">
+          <div class="flow-heading">
+            <span class="eyebrow">OBSERVABILIDAD</span>
+            <h2 id="ai-flow-title">Cómo procesa tu consulta</h2>
+            <p>Recorrido real del flujo RAG ejecutado por esta aplicación.</p>
+          </div>
+          <div id="flow-status" class="flow-status" role="status">Esperando tu primera consulta</div>
+          <div class="flow-graph" aria-label="Grafo de ejecución del asistente">
+            <div class="flow-node" data-node="supervisor"><span class="flow-node-icon">◎</span><span><strong>Supervisor</strong><small>Decide qué paso ejecutar</small></span><em>Inicial</em></div>
+            <div class="flow-arrow">↓</div>
+            <div class="flow-node" data-node="retriever"><span class="flow-node-icon">⌕</span><span><strong>Retriever</strong><small>Embedding de consulta y búsqueda en Pinecone</small></span><em>Pendiente</em></div>
+            <div class="flow-arrow">↓</div>
+            <div class="flow-node" data-node="analyst"><span class="flow-node-icon">✳</span><span><strong>Analyst · LLM</strong><small>Analiza los fragmentos recuperados</small></span><em>Pendiente</em></div>
+            <div class="flow-arrow">↓</div>
+            <div class="flow-node" data-node="validator"><span class="flow-node-icon">✓</span><span><strong>Validator · LLM</strong><small>Contrasta afirmaciones con evidencia</small></span><em>Pendiente</em></div>
+            <div class="flow-arrow flow-loop">↶</div>
+            <div class="flow-node" data-node="supervisor-return"><span class="flow-node-icon">◎</span><span><strong>Supervisor</strong><small>Responde, recupera más o se abstiene</small></span><em>Pendiente</em></div>
+            <div class="flow-arrow">↓</div>
+            <div class="flow-node flow-final" data-node="finalizer"><span class="flow-node-icon">◆</span><span><strong>Finalizer</strong><small>Entrega respuesta y fuentes</small></span><em>Pendiente</em></div>
+          </div>
+          <div class="flow-legend"><span><i class="legend-dot done"></i> Ejecutado</span><span><i class="legend-dot current"></i> En curso</span><span><i class="legend-dot"></i> Pendiente</span></div>
+          <div class="flow-trace-wrap"><h3>Traza de esta consulta</h3><ol id="flow-trace" class="flow-trace"><li>Los pasos aparecerán cuando envíes una pregunta.</li></ol></div>
+          <details class="llm-explainer">
+            <summary>¿Qué ocurre dentro del LLM?</summary>
+            <p class="llm-note">Es una vista conceptual del modelo. La aplicación no expone los estados internos ni los pesos del proveedor.</p>
+            <div class="llm-step"><b>1</b><span><strong>Tokenización</strong><small>El texto se divide en tokens (unidades de texto).</small></span></div>
+            <div class="llm-step"><b>2</b><span><strong>Embeddings</strong><small>Los tokens se representan como vectores numéricos.</small></span></div>
+            <div class="llm-step"><b>3</b><span><strong>Transformer y atención</strong><small>Capas neuronales relacionan el contexto y calculan qué información influye en cada token.</small></span></div>
+            <div class="llm-step"><b>4</b><span><strong>Generación</strong><small>Predice tokens sucesivos hasta formar una respuesta.</small></span></div>
+          </details>
+        </aside>
+        </div>
       </section>
       <p id="loading-status" class="status">Verificando sesión…</p>
     </section>

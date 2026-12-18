@@ -148,3 +148,48 @@ button:disabled { opacity: .6; cursor: wait; }
   .event-row { flex-direction: column; gap: 3px; }
   footer { padding-top: 42px; }
 }
+
+
+/* Vista lateral del flujo LangGraph y explicación conceptual del LLM */
+.chat-workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(310px, .85fr); align-items: start; gap: 18px; margin-top: 34px; }
+.chat-workspace .chat-panel { width: 100%; min-width: 0; margin-top: 0; }
+.ai-flow-panel { min-width: 0; padding: 20px; border: 1px solid #dfd8ca; border-radius: 18px; background: #faf8f3; box-shadow: 0 18px 55px #44351b0d; }
+.flow-heading h2 { margin: 7px 0 4px; font-size: 1.2rem; letter-spacing: -.035em; }
+.flow-heading p { margin: 0; font-size: .8rem; line-height: 1.5; }
+.flow-status { margin: 14px 0 12px; padding: 8px 10px; border-radius: 9px; background: #f0ece4; color: #777164; font-size: .72rem; }
+.flow-status.is-done { background: #e5f1e9; color: #26734e; }
+.flow-status.is-error { background: #f8e5e1; color: #a33e32; }
+.flow-graph { display: flex; flex-direction: column; align-items: stretch; }
+.flow-node { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px; border: 1px solid #e5ded2; border-radius: 11px; background: #fffefa; transition: border-color .2s, background .2s; }
+.flow-node > span:nth-child(2) { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+.flow-node strong { color: #39362e; font-size: .76rem; }
+.flow-node small { color: #898477; font-size: .65rem; line-height: 1.35; }
+.flow-node em { flex: 0 0 auto; color: #999284; font-size: .59rem; font-style: normal; }
+.flow-node-icon { display: grid; flex: 0 0 29px; width: 29px; height: 29px; place-items: center; border-radius: 9px; background: #f0e4d7; color: #a45e35; font-size: 1rem; }
+.flow-node.is-done { border-color: #a8d2b8; background: #f4faf6; }
+.flow-node.is-done .flow-node-icon { background: #e1f1e8; color: #26734e; }
+.flow-node.is-current { border-color: #c78a50; background: #fff8ed; box-shadow: 0 0 0 2px #c78a501c; }
+.flow-node.is-current em { color: #a45e35; font-weight: 700; }
+.flow-node.is-error { border-color: #d99b91; background: #fff8f6; }
+.flow-arrow { height: 17px; color: #b6ad9e; font-size: 1rem; line-height: 17px; text-align: center; }
+.flow-loop { color: #a45e35; font-size: .9rem; }
+.flow-final { border-style: dashed; }
+.flow-legend { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 16px; color: #827c70; font-size: .62rem; }
+.flow-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-dot { width: 7px; height: 7px; border: 1px solid #cfc7b9; border-radius: 50%; background: #fff; }
+.legend-dot.done { border-color: #4b9b6b; background: #4b9b6b; }
+.legend-dot.current { border-color: #c78a50; background: #c78a50; }
+.flow-trace-wrap { padding-top: 13px; border-top: 1px solid #e9e3d8; }
+.flow-trace-wrap h3 { margin: 0 0 8px; font-size: .8rem; }
+.flow-trace { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: #777164; font-size: .67rem; line-height: 1.4; }
+.flow-trace li::marker { color: #a45e35; }
+.llm-explainer { margin-top: 15px; padding-top: 13px; border-top: 1px solid #e9e3d8; }
+.llm-explainer summary { color: #8e5738; font-size: .76rem; font-weight: 700; cursor: pointer; }
+.llm-note { margin: 9px 0; font-size: .67rem; line-height: 1.45; }
+.llm-step { display: flex; align-items: flex-start; gap: 9px; margin-top: 9px; }
+.llm-step > b { display: grid; flex: 0 0 22px; width: 22px; height: 22px; place-items: center; border-radius: 7px; background: #f0e4d7; color: #a45e35; font-size: .68rem; }
+.llm-step span { display: flex; flex-direction: column; gap: 2px; }
+.llm-step strong { color: #39362e; font-size: .7rem; }
+.llm-step small { color: #898477; font-size: .64rem; line-height: 1.4; }
+@media (max-width: 900px) { .chat-workspace { grid-template-columns: minmax(0, 1fr); } .ai-flow-panel { order: 2; } }
+@media (max-width: 620px) { .chat-workspace { gap: 14px; margin-top: 22px; } .ai-flow-panel { padding: 16px; } }

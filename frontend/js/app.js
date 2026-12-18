@@ -77,6 +77,44 @@ const chatMessages = document.getElementById('chat-messages');
 const chatSend = document.getElementById('chat-send');
 const chatConnection = document.getElementById('chat-connection');
 const chatEmpty = document.getElementById('chat-empty');
+const flowStatus = document.getElementById('flow-status');
+const flowTrace = document.getElementById('flow-trace');
+const flowNodeLabels = {
+  supervisor: 'Supervisor: decide el siguiente paso', retriever: 'Retriever: busca fragmentos en Pinecone',
+  analyst: 'Analyst: construye un borrador con evidencia', validator: 'Validator: verifica afirmaciones y fuentes',
+  finalizer: 'Finalizer: prepara respuesta y fuentes'
+};
+function updateFlow(trace = [], mode = 'idle') {
+  const nodes = [...document.querySelectorAll('.flow-node')];
+  nodes.forEach((node) => { node.classList.remove('is-done', 'is-current', 'is-error'); node.querySelector('em').textContent = 'Pendiente'; });
+  flowTrace.replaceChildren();
+  if (mode === 'idle' || !trace.length) {
+    flowStatus.className = 'flow-status';
+    flowStatus.textContent = mode === 'busy' ? 'Consulta en proceso; esperando la traza del servidor…' : mode === 'unavailable' ? 'Respuesta recibida sin traza detallada (flujo RAG tradicional o fallback)' : 'Esperando tu primera consulta';
+    const li = document.createElement('li'); li.textContent = mode === 'unavailable' ? 'El endpoint no devolvió eventos LangGraph para esta ejecución.' : 'Los pasos aparecerán cuando el servidor devuelva la traza.'; flowTrace.append(li);
+    return;
+  }
+  const visited = new Set();
+  const events = [];
+  trace.forEach((entry) => {
+    const raw = String(entry);
+    const match = raw.match(/^([a-z_]+)(?:\[(\d+)\])?/i);
+    if (!match) return;
+    const name = match[1].toLowerCase();
+    if (name in flowNodeLabels) visited.add(name);
+    else if (name === 'supervisor') visited.add('supervisor-return');
+    events.push(raw.replace(/^[a-z_]+/i, (key) => flowNodeLabels[key.toLowerCase()] || key));
+  });
+  nodes.forEach((node) => {
+    const key = node.dataset.node;
+    const executed = visited.has(key) || (key === 'supervisor-return' && trace.some((item) => String(item).startsWith('supervisor[') && !String(item).includes(': retrieve')));
+    if (executed) { node.classList.add('is-done'); node.querySelector('em').textContent = 'Ejecutado'; }
+  });
+  trace.forEach((entry) => { const li = document.createElement('li'); li.textContent = String(entry); flowTrace.append(li); });
+  const abstained = trace.some((entry) => /abstain|abstención/i.test(String(entry)));
+  flowStatus.className = `flow-status ${abstained ? 'is-error' : 'is-done'}`;
+  flowStatus.textContent = abstained ? 'Flujo finalizado con abstención segura' : 'Flujo ejecutado · traza recibida del servidor';
+}
 
 function scrollChatToBottom() {
   chatMessages.scrollTop = chatMessages.scrollHeight;
@@ -106,7 +144,7 @@ function setChatBusy(busy) {
   chatSend.disabled = busy;
   chatQuestion.disabled = busy;
   chatSend.querySelector('span:first-child').textContent = busy ? 'Pensando…' : 'Enviar';
-  if (busy) chatConnection.innerHTML = '<span class="status-dot busy-dot"></span> La IA está respondiendo';
+  if (busy) { chatConnection.innerHTML = '<span class="status-dot busy-dot"></span> La IA está respondiendo'; updateFlow([], 'busy'); }
 }
 chatForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -136,6 +174,7 @@ chatForm.addEventListener('submit', async (event) => {
       throw new Error(data.detail || messages[response.status] || `No se pudo obtener respuesta (HTTP ${response.status}).`);
     }
     pending.classList.remove('pending');
+    updateFlow(Array.isArray(data.trace) && data.trace.length ? data.trace : [], data.trace?.length ? 'complete' : 'unavailable');
     pending.querySelector('.chat-message-body').textContent = data.answer || 'El modelo devolvió una respuesta vacía.';
     const meta = document.createElement('div');
     meta.className = 'chat-message-meta';
@@ -159,6 +198,8 @@ chatForm.addEventListener('submit', async (event) => {
   } catch (error) {
     pending.classList.remove('pending');
     pending.classList.add('failed');
+    flowStatus.className = 'flow-status is-error';
+    flowStatus.textContent = 'No se recibió una traza de ejecución válida';
     pending.querySelector('.chat-message-header').textContent = 'No se pudo completar';
     pending.querySelector('.chat-message-body').textContent = error.message || 'Error de conexión con el servidor.';
     chatConnection.innerHTML = '<span class="status-dot error-dot"></span> Revisar conexión';
@@ -176,6 +217,7 @@ chatQuestion.addEventListener('keydown', (event) => {
 });
 document.getElementById('chat-clear').addEventListener('click', () => {
   chatMessages.replaceChildren();
+  updateFlow([], 'idle');
   const empty = document.createElement('div');
   empty.className = 'chat-empty';
   const strong = document.createElement('strong');
