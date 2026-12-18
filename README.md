@@ -178,3 +178,40 @@ Esta implementación no ejecuta consolidación, chunking, embeddings ni indexaci
 Después de completar la división (o inmediatamente para PDF de hasta el límite configurado), la etapa `conversion_markdown` se ejecuta automáticamente. Cada fragmento se procesa mediante una llamada independiente a OpenAI con imágenes de sus páginas y texto extraído auxiliar. El proceso se detiene al terminar esta etapa; no ejecuta consolidación ni chunking.
 
 Si la conversión falla, el estado de la etapa queda como `fallido`, el detalle se guarda en el estado/eventos del documento y se muestra en la interfaz. Para documentos ya cargados, un usuario editor puede abrir el detalle y usar **Reintentar conversión a Markdown**.
+
+
+## Segmentación semántica del Markdown canónico
+
+Una vez consolidado `documents/{nombre_original}_{document_id_corto}/document.md`, la etapa `chunking_semantico` realiza una segunda llamada a OpenAI mediante Responses API + Structured Outputs (Pydantic). El prompt versionado está en `app/ingestion/prompts/semantic_chunking_v1.md`.
+
+- Modelo configurable: `INGESTION_CHUNKING_MODEL` (predeterminado `gpt-4o-mini`).
+- Salida auditada: `documents/{nombre_original}_{document_id_corto}/chunks.json`.
+- Reconstrucción: `GET /api/ingestion/{document_id}/reconstruct/{version}`.
+- Consulta de chunks: `GET /api/ingestion/{document_id}/chunks`.
+- Reintento manual: `POST /api/ingestion/{document_id}/stages/semantic-chunking/run`.
+
+El backend valida que los contenidos concatenados (descontando únicamente prefijos de solapamiento explícitos y verificables) reconstruyan carácter por carácter `document.md`, que los índices y páginas sean válidos y que los hashes coincidan. Una respuesta rechazada, incompleta o inválida no habilita las etapas de embeddings ni de indexación. Los IDs lógicos y de vector son deterministas por documento, versión e índice.
+
+### Timeout de chunking semántico
+
+La segmentación semántica analiza el Markdown canónico completo y dispone de un timeout independiente del resto de llamadas a OpenAI. El valor predeterminado es `INGESTION_CHUNKING_TIMEOUT_SECONDS=600` (10 minutos); el timeout de la etapa del orquestador es 60 segundos mayor para permitir que el cliente cierre correctamente la solicitud. Los reintentos se controlan desde el orquestador, evitando reintentos internos duplicados del SDK. Si el documento supera reiteradamente este límite, debe procesarse por secciones/páginas con validación exacta de reconstrucción, no simplemente aumentar indefinidamente el timeout.
+
+
+### Segmentación semántica v1.1.0
+
+La segmentación propone anclas literales (`start_anchor`) en lugar de copiar el cuerpo de cada chunk. El backend resuelve esas anclas sobre `document.md` y extrae los segmentos directamente del Markdown canónico. Así se preservan exactamente espacios, saltos de línea, fórmulas, tablas y marcadores de página. Si un ancla falta, es ambigua o no cubre el inicio del documento, la etapa se rechaza antes de guardar `chunks.json` o habilitar embeddings.
+
+### Corrección de metadatos de páginas en chunking semántico
+
+Los campos `page_start` y `page_end` persistidos se derivan exclusivamente de los
+marcadores `<!-- Página original: N -->` presentes en el contenido literal extraído
+por el backend. Las propuestas de OpenAI se consideran orientativas: si difieren,
+se reemplazan y se agrega una advertencia auditable al chunk. Si un segmento no
+contiene marcadores, ambos campos quedan en `null` y se registra una advertencia.
+Los marcadores que exceden `total_pages` siguen provocando el rechazo de la etapa.
+
+### Segmentación semántica por bloques (prompt 2.0.0)
+
+La segunda llamada a OpenAI ya no solicita anclas literales ni copia de fragmentos Markdown. El backend divide `document.md` en bloques indivisibles con identificadores locales (`B000001`, etc.) y conserva exactamente el texto original de cada bloque. OpenAI devuelve únicamente agrupaciones ordenadas de esos identificadores y metadatos semánticos. El backend exige que todos los IDs aparezcan exactamente una vez, en el orden original y sin huecos; luego reconstruye cada chunk desde el Markdown fuente y verifica que la concatenación sea idéntica antes de escribir `chunks.json` o habilitar embeddings.
+
+Las tablas, párrafos, encabezados, marcadores de página y bloques de código cercados se mantienen como unidades indivisibles. La conversión PDF→Markdown también elimina un envoltorio exterior ` ```markdown ` o ` ```md ` cuando cubre toda la respuesta, preservando los bloques de código legítimos que estén dentro del documento.

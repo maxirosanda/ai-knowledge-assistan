@@ -96,10 +96,15 @@ class IngestionOrchestrator:
                         raise RuntimeError("No se puede continuar: el contenido no fue validado")
                     if stage == IngestionStage.INDEXING and not artifacts.get("embeddings"):
                         raise RuntimeError("No se puede indexar: faltan embeddings")
-                    output = await asyncio.wait_for(handler.execute(doc, fragments, artifacts), timeout=self.timeout_seconds)
+                    stage_timeout = getattr(handler, "timeout_seconds", self.timeout_seconds)
+                    output = await asyncio.wait_for(handler.execute(doc, fragments, artifacts), timeout=stage_timeout)
                     if output:
                         artifacts.update(output)
                         self.repository.save_artifacts(document_id, artifacts)
+                        if stage == IngestionStage.SEMANTIC_CHUNKING and output.get("version"):
+                            doc.version = int(output["version"])
+                            doc.updated_at = datetime.now(timezone.utc)
+                            self.repository.save_document(doc)
                     if stage == IngestionStage.SPLITTING and "fragments" in artifacts:
                         planned = [DocumentFragment.model_validate(item) for item in artifacts["fragments"]]
                         planned.sort(key=lambda item: item.order)

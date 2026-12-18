@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-from uuid import uuid4
+from uuid import uuid4, uuid5, NAMESPACE_URL
 from app.core.config import get_settings
 from app.ingestion.planning import validate_upload, inspect_pdf, build_fragments, IngestionValidationError
 from app.ingestion.repository import SQLiteIngestionRepository
@@ -30,8 +30,17 @@ class IngestionService:
     def receive(self, filename: str | None, content_type: str | None, data: bytes) -> IngestionResponse:
         doc_type = validate_upload(filename, content_type, data, self.settings)
         page_count = inspect_pdf(data, self.settings) if doc_type == DocumentType.PDF else None
-        document_id = str(uuid4())
         digest = sha256(data).hexdigest()
+        original_filename = Path(filename or ("document.pdf" if doc_type == DocumentType.PDF else "document.txt")).name
+        # Repeated POSTs of the same filename + bytes resolve to the same logical
+        # document instead of creating a second documents/{uuid}/ directory.
+        existing = self.repository.find_document_by_source(original_filename, digest)
+        if existing:
+            return self.get(existing.document_id)
+        document_id = str(uuid5(NAMESPACE_URL, f"ai-knowledge-assistant:{original_filename}:{digest}"))
+        existing_by_id = self.repository.get_document(document_id)
+        if existing_by_id:
+            return self.get(document_id)
         safe_suffix = ".pdf" if doc_type == DocumentType.PDF else ".txt"
         # Keep the uploaded document's readable name in uploads/ as well.
         # Use a filesystem-safe stem and a short document ID to avoid collisions
@@ -41,7 +50,7 @@ class IngestionService:
         stored_path.write_bytes(data)
         now = datetime.now(timezone.utc)
         doc = DocumentRecord(
-            document_id=document_id, filename=Path(filename or f"document{safe_suffix}").name,
+            document_id=document_id, filename=original_filename,
             document_type=doc_type, mime_type=content_type or "", size_bytes=len(data),
             sha256=digest, page_count=page_count, source_path=str(stored_path),
             created_at=now, updated_at=now,

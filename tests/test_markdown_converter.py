@@ -6,7 +6,7 @@ import fitz
 import pytest
 
 from app.ingestion.markdown_converter import (
-    MarkdownConversionError, OpenAIMarkdownConverter, MarkdownConversionStageHandler,
+    MarkdownConversionError, OpenAIMarkdownConverter, MarkdownConversionStageHandler, normalize_model_markdown,
 )
 from app.ingestion.schemas import DocumentRecord, DocumentFragment
 from app.core.config import get_settings
@@ -118,3 +118,13 @@ def test_renders_original_pdf_using_fragment_original_page_range(tmp_path):
     rendered = OpenAIMarkdownConverter._render_pages(original, 4, 6, 100)
     assert [item[0] for item in rendered] == [4, 5, 6]
     assert all(item[1].startswith(f"Página {number}:") for item, number in zip(rendered, (4, 5, 6)))
+
+
+def test_normalize_outer_markdown_fence_only():
+    wrapped = "```markdown\n# Título\n\nTexto.\n```"
+    assert normalize_model_markdown(wrapped) == "# Título\n\nTexto.\n"
+
+
+def test_normalize_preserves_legitimate_inner_code_fence():
+    source = "# Código\n\n```python\nprint('hola')\n```"
+    assert normalize_model_markdown(source) == source

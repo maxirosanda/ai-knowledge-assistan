@@ -1,5 +1,6 @@
 """HTTP endpoints for document ingestion lifecycle."""
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import PlainTextResponse
 from app.ingestion.service import IngestionService, get_ingestion_service
 from app.ingestion.planning import IngestionValidationError
 from app.ingestion.schemas import IngestionResponse, IngestionRetryResponse, IngestionEvent, IngestionListResponse
@@ -7,6 +8,8 @@ from app.ingestion.orchestrator import IngestionOrchestrator
 from app.ingestion.markdown_converter import OpenAIMarkdownConverter, MarkdownConversionStageHandler, MarkdownConversionError
 from app.ingestion.schemas import IngestionStage, ConversionResult
 from app.ingestion.consolidation import MarkdownConsolidationStageHandler
+from app.ingestion.semantic_chunking import SemanticChunkingStageHandler, SemanticChunkingError, reconstruct_markdown
+from app.ingestion.naming import document_storage_dir
 
 router = APIRouter(prefix="/api/ingestion", tags=["ingestion"])
 
@@ -16,7 +19,8 @@ def _build_orchestrator(service: IngestionService) -> IngestionOrchestrator:
     return IngestionOrchestrator(
         service.repository,
         handlers={IngestionStage.MARKDOWN_CONVERSION: MarkdownConversionStageHandler(converter),
-                  IngestionStage.CONSOLIDATION: MarkdownConsolidationStageHandler(service.settings.ingestion_storage_dir)},
+                  IngestionStage.CONSOLIDATION: MarkdownConsolidationStageHandler(service.settings.ingestion_storage_dir),
+                  IngestionStage.SEMANTIC_CHUNKING: SemanticChunkingStageHandler(service.settings)},
         concurrency=service.settings.ingestion_max_concurrency,
         timeout_seconds=service.settings.ingestion_timeout_seconds,
         max_retries=service.settings.ingestion_max_retries,
@@ -56,10 +60,16 @@ async def upload_document(file: UploadFile = File(...),
                 if next(x for x in result.state.stages if x.stage == IngestionStage.MARKDOWN_CONVERSION).status == "completado":
                     await orchestrator.run_stage(result.document.document_id, IngestionStage.CONSOLIDATION)
                     result = service.get(result.document.document_id)
+                    if next(x for x in result.state.stages if x.stage == IngestionStage.CONSOLIDATION).status == "completado":
+                        await orchestrator.run_stage(result.document.document_id, IngestionStage.SEMANTIC_CHUNKING)
+                        result = service.get(result.document.document_id)
         else:
             orchestrator = _build_orchestrator(service)
             await orchestrator.run_stage(result.document.document_id, IngestionStage.CONSOLIDATION)
             result = service.get(result.document.document_id)
+            if next(x for x in result.state.stages if x.stage == IngestionStage.CONSOLIDATION).status == "completado":
+                await orchestrator.run_stage(result.document.document_id, IngestionStage.SEMANTIC_CHUNKING)
+                result = service.get(result.document.document_id)
         return result
     except IngestionValidationError as exc:
         status_code = 413 if exc.code == "archivo_demasiado_grande" else 400
@@ -103,6 +113,9 @@ async def run_markdown_conversion(document_id: str, service: IngestionService = 
         conversion_state = next(x for x in current.stages if x.stage == IngestionStage.MARKDOWN_CONVERSION)
         if conversion_state.status == "completado":
             await orchestrator.run_stage(document_id, IngestionStage.CONSOLIDATION)
+            current = service.repository.get_state(document_id)
+            if next(x for x in current.stages if x.stage == IngestionStage.CONSOLIDATION).status == "completado":
+                await orchestrator.run_stage(document_id, IngestionStage.SEMANTIC_CHUNKING)
         return service.get(document_id)
     except MarkdownConversionError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
@@ -148,3 +161,49 @@ async def get_document_events(document_id: str, service: IngestionService = Depe
     if not service.repository.get_document(document_id):
         raise HTTPException(status_code=404, detail="Documento no encontrado")
     return service.repository.get_events(document_id)
+
+
+@router.post("/{document_id}/stages/semantic-chunking/run", response_model=IngestionResponse)
+async def run_semantic_chunking(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
+    """Segment the canonical Markdown with Structured Outputs and validate before embeddings."""
+    document = service.repository.get_document(document_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    artifacts = service.repository.get_artifacts(document_id)
+    if not artifacts.get("consolidated_markdown"):
+        canonical = document_storage_dir(service.settings.ingestion_storage_dir, document.filename, document_id) / "document.md"
+        if not canonical.is_file():
+            raise HTTPException(status_code=409, detail="Primero debe completarse la consolidación del Markdown")
+    orchestrator = _build_orchestrator(service)
+    state = await orchestrator.run_stage(document_id, IngestionStage.SEMANTIC_CHUNKING, force=True)
+    stage = next(x for x in state.stages if x.stage == IngestionStage.SEMANTIC_CHUNKING)
+    if stage.status != "completado":
+        detail = stage.error.message if stage.error else "Falló la segmentación semántica"
+        raise HTTPException(status_code=502, detail=detail)
+    return service.get(document_id)
+
+
+@router.get("/{document_id}/chunks")
+async def get_semantic_chunks(document_id: str, service: IngestionService = Depends(get_ingestion_service)):
+    if not service.repository.get_document(document_id):
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    document = service.repository.get_document(document_id)
+    path = document_storage_dir(service.settings.ingestion_storage_dir, document.filename, document_id) / "chunks.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Todavía no existen chunks semánticos")
+    import json
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@router.get("/{document_id}/reconstruct/{version}", response_class=PlainTextResponse)
+async def reconstruct_semantic_document(document_id: str, version: int, service: IngestionService = Depends(get_ingestion_service)):
+    if not service.repository.get_document(document_id):
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    document = service.repository.get_document(document_id)
+    path = document_storage_dir(service.settings.ingestion_storage_dir, document.filename, document_id) / "chunks.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="No existen chunks para reconstruir")
+    try:
+        return reconstruct_markdown(path, document_id, version)
+    except SemanticChunkingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None

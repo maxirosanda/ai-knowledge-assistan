@@ -36,6 +36,16 @@ class SQLiteIngestionRepository:
         with self._connect() as db:
             rows = db.execute("SELECT payload FROM ingestion_documents ORDER BY rowid DESC").fetchall()
         return [DocumentRecord.model_validate_json(r["payload"]) for r in rows]
+    def find_document_by_source(self, filename: str, sha256: str):
+        """Find an already-ingested identical source to make repeated uploads idempotent."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT payload FROM ingestion_documents "
+                "WHERE json_extract(payload, '$.filename')=? AND json_extract(payload, '$.sha256')=? "
+                "ORDER BY rowid DESC LIMIT 1",
+                (filename, sha256),
+            ).fetchall()
+        return DocumentRecord.model_validate_json(rows[0]["payload"]) if rows else None
     def save_fragments(self, fragments: list[DocumentFragment]):
         with self._lock, self._connect() as db:
             db.executemany("INSERT OR REPLACE INTO ingestion_fragments VALUES (?,?,?)",

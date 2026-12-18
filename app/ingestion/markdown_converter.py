@@ -20,6 +20,15 @@ PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "pdf_to_markdown_v1.
 PAGE_MARKER = re.compile(r"<!--\s*Página original:\s*(\d+)\s*-->")
 
 
+def normalize_model_markdown(markdown: str) -> str:
+    """Remove only a whole-response Markdown fence; preserve legitimate inner code fences."""
+    value = markdown.strip()
+    match = re.fullmatch(r"```(?:markdown|md)\s*\r?\n([\s\S]*?)\r?\n```", value, re.IGNORECASE)
+    if match:
+        return match.group(1).strip() + "\n"
+    return value
+
+
 class MarkdownConversionError(RuntimeError):
     """Safe conversion failure with a stable machine-readable reason."""
     def __init__(self, code: str, message: str):
@@ -147,7 +156,7 @@ class OpenAIMarkdownConverter:
                 model=self.model,
                 input=[{"role": "user", "content": content}],
             )
-            markdown = (getattr(response, "output_text", None) or "").strip()
+            markdown = normalize_model_markdown(getattr(response, "output_text", None) or "")
         except Exception as exc:
             logger.exception("OpenAI Markdown conversion failed for fragment %s", fragment.fragment_id)
             detail = str(exc).strip().replace("\n", " ")[:500]

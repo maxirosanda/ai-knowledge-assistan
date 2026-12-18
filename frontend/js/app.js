@@ -248,11 +248,23 @@ function renderSelectedFiles() {
   uploadSubmit.disabled = selectedDocumentFiles.length === 0;
 }
 function acceptFiles(files) {
-  const accepted = Array.from(files).filter(file => /\.(pdf|txt)$/i.test(file.name));
-  const rejected = files.length - accepted.length;
+  const valid = Array.from(files).filter(file => /\.(pdf|txt)$/i.test(file.name));
+  const rejected = files.length - valid.length;
+  const key = file => `${file.name.toLocaleLowerCase()}::${file.size}::${file.lastModified}`;
+  const seen = new Set(selectedDocumentFiles.map(key));
+  const accepted = valid.filter(file => {
+    const fingerprint = key(file);
+    if (seen.has(fingerprint)) return false;
+    seen.add(fingerprint);
+    return true;
+  });
+  const duplicates = valid.length - accepted.length;
   selectedDocumentFiles = [...selectedDocumentFiles, ...accepted];
   renderSelectedFiles();
-  uploadFeedback.textContent = rejected ? `${rejected} archivo(s) ignorado(s): solo se admite PDF o TXT.` : '';
+  const messages = [];
+  if (rejected) messages.push(`${rejected} archivo(s) ignorado(s): solo se admite PDF o TXT.`);
+  if (duplicates) messages.push(`${duplicates} archivo(s) duplicado(s) no agregado(s).`);
+  uploadFeedback.textContent = messages.join(' ');
 }
 document.getElementById('choose-files').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => { acceptFiles(fileInput.files); fileInput.value = ''; });

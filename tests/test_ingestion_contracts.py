@@ -163,3 +163,16 @@ def test_uploaded_text_file_keeps_original_readable_name(tmp_path):
     assert upload_path.is_file()
     assert upload_path.name.startswith("Apuntes_de_clase_")
     assert upload_path.suffix == ".txt"
+
+
+def test_repeated_identical_upload_is_idempotent_and_does_not_create_second_document_folder(tmp_path):
+    settings = get_settings().model_copy(update={"ingestion_storage_dir": tmp_path})
+    service = IngestionService(settings=settings)
+    content = make_pdf(2)
+    first = service.receive("mismo.pdf", "application/pdf", content)
+    second = service.receive("mismo.pdf", "application/pdf", content)
+
+    assert second.document.document_id == first.document.document_id
+    assert len(service.repository.list_documents()) == 1
+    assert not (tmp_path / "documents").exists()  # no canonical folder is created before consolidation
+    assert len(list((tmp_path / "fragments_pdfs").iterdir())) == 1

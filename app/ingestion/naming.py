@@ -23,3 +23,20 @@ def document_folder_name(filename: str, document_id: str) -> str:
 def fragment_filename(filename: str, index: int, page_start: int, page_end: int) -> str:
     stem = safe_document_stem(filename)
     return f"{stem}_fragment_{index:04d}_pages_{page_start:04d}-{page_end:04d}.pdf"
+
+
+def document_storage_dir(storage_dir: Path, filename: str, document_id: str) -> Path:
+    """Return the readable canonical folder, migrating legacy UUID-only folders once.
+
+    The short ID suffix keeps equal filenames distinct while retaining the source name.
+    Existing documents/{document_id} folders are moved in place so prior artifacts remain usable.
+    """
+    documents_root = Path(storage_dir) / "documents"
+    readable = documents_root / document_folder_name(filename, document_id)
+    legacy = documents_root / document_id
+    if readable.exists():
+        return readable
+    if legacy.exists() and legacy.is_dir():
+        documents_root.mkdir(parents=True, exist_ok=True)
+        legacy.rename(readable)
+    return readable

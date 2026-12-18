@@ -7,6 +7,7 @@ import pytest
 from app.core.config import get_settings
 from app.ingestion.consolidation import MarkdownConsolidator, ConsolidationError, MarkdownConsolidationStageHandler
 from app.ingestion.schemas import DocumentRecord, DocumentFragment, ProcessingStatus
+from app.ingestion.naming import document_folder_name
 
 
 def make_doc(tmp_path, pages=4):
@@ -59,7 +60,7 @@ def test_missing_duplicate_or_failed_inputs_are_rejected_without_publishing(tmp_
         fragments[1].status = ProcessingStatus.FAILED
     with pytest.raises(ConsolidationError):
         MarkdownConsolidator(tmp_path).consolidate(doc, fragments, {"conversions": conversions})
-    assert not (tmp_path / "documents" / doc.document_id / "document.md").exists()
+    assert not (tmp_path / "documents" / document_folder_name(doc.filename, doc.document_id) / "document.md").exists()
 
 
 def test_single_part_and_retry_are_idempotent(tmp_path):
@@ -94,3 +95,18 @@ def test_txt_generates_canonical_markdown_without_pdf_conversion(tmp_path):
     canonical = Path(result["consolidation"]["path"])
     assert canonical.read_text(encoding="utf-8") == "Línea 1\n\nLínea 2\n"
     assert canonical.parent.joinpath("original.txt").is_file()
+
+
+def test_document_folder_uses_original_filename_and_migrates_legacy_uuid_folder(tmp_path):
+    from app.ingestion.naming import document_storage_dir
+
+    doc = make_doc(tmp_path)
+    legacy = tmp_path / "documents" / doc.document_id
+    legacy.mkdir(parents=True)
+    (legacy / "document.md").write_text("contenido previo", encoding="utf-8")
+
+    target = document_storage_dir(tmp_path, doc.filename, doc.document_id)
+
+    assert target.name == "source_" + doc.document_id[:8]
+    assert (target / "document.md").read_text(encoding="utf-8") == "contenido previo"
+    assert not legacy.exists()

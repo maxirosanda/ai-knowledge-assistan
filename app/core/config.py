@@ -19,9 +19,13 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     ingestion_markdown_model: str = "gpt-4o"
     ingestion_markdown_prompt_version: str = "1.0.0"
+    ingestion_chunking_model: str = "gpt-4o-mini"
+    ingestion_chunking_prompt_version: str = "1.0.0"
+    ingestion_chunking_prompt_path: Path = PROJECT_ROOT / "app" / "ingestion" / "prompts" / "semantic_chunking_v1.md"
     ingestion_markdown_prompt_path: Path = PROJECT_ROOT / "app" / "ingestion" / "prompts" / "pdf_to_markdown_v1.md"
     ingestion_markdown_render_dpi: int = Field(default=160, ge=100, le=300)
-    openai_timeout_seconds: float = Field(default=30.0, gt=0, le=180)
+    openai_timeout_seconds: float = Field(default=180.0, gt=0, le=600)
+    ingestion_chunking_timeout_seconds: float = Field(default=600.0, gt=0, le=1800)
     ingestion_max_file_size_mb: int = Field(default=50, ge=1, le=500)
     ingestion_max_pdf_pages: int = Field(default=500, ge=1, le=10000)
     ingestion_fragment_pages: int = Field(default=3, ge=1, le=20)

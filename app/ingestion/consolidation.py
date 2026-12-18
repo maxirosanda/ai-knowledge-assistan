@@ -12,6 +12,7 @@ from typing import Any
 
 
 from app.ingestion.schemas import DocumentRecord, DocumentFragment, ProcessingStatus
+from app.ingestion.naming import document_storage_dir
 
 
 def _digest(data: bytes) -> str:
@@ -27,8 +28,7 @@ class MarkdownConsolidator:
         self.storage_dir = Path(storage_dir)
 
     def document_dir(self, document: DocumentRecord) -> Path:
-        # Stable identity is the document ID; no user-provided filename enters this path.
-        return self.storage_dir / "documents" / document.document_id
+        return document_storage_dir(self.storage_dir, document.filename, document.document_id)
 
     def consolidate(self, document: DocumentRecord, fragments: list[DocumentFragment],
                     artifacts: dict[str, Any]) -> dict[str, Any]:
